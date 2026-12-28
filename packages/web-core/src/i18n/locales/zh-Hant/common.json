@@ -34,7 +34,8 @@
     "selectOption": "選擇一個選項..."
   },
   "states": {
-    "loading": "載入中..."
+    "loading": "載入中...",
+    "startingUp": "仍在啟動。準備就緒後 fluke 會自動開啟。"
   },
   "language": {
     "browserDefault": "瀏覽器預設"

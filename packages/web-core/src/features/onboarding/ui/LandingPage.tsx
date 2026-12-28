@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpenIcon,
   BirdIcon,
@@ -27,6 +21,7 @@ import {
   ThemeMode,
   type EditorConfig,
 } from 'shared/types';
+import { LoadingScreen } from '@/shared/components/LoadingScreen';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
 import { useTheme } from '@/shared/hooks/useTheme';
 import { AgentIcon, getAgentName } from '@/shared/components/AgentIcon';
@@ -147,9 +142,7 @@ export function LandingPage() {
   );
 
   const logoSrc =
-    resolveTheme(theme) === 'dark'
-      ? '/fluke-logo-dark.svg'
-      : '/fluke-logo.svg';
+    resolveTheme(theme) === 'dark' ? '/fluke-logo-dark.svg' : '/fluke-logo.svg';
 
   useEffect(() => {
     if (!config || initialized) return;
@@ -284,11 +277,7 @@ export function LandingPage() {
   };
 
   if (loading || !config || !initialized) {
-    return (
-      <div className="h-screen bg-primary flex items-center justify-center">
-        <p className="text-low">Loading...</p>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   if (config.remote_onboarding_acknowledged) {

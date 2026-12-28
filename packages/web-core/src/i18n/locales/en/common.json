@@ -48,7 +48,8 @@
     "selectOption": "Select an option..."
   },
   "states": {
-    "loading": "Loading..."
+    "loading": "Loading...",
+    "startingUp": "Still starting up. fluke opens by itself as soon as it is ready."
   },
   "ok": "OK",
   "error": "Error",
