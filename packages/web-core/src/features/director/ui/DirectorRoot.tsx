@@ -16,7 +16,10 @@ import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { useCurrentAppDestination } from '@/shared/hooks/useCurrentAppDestination';
 import { isFlukeDestination } from '@/shared/lib/routes/appNavigation';
-import { type AppErrorNotice, useDirectorStore } from '../model/useDirectorStore';
+import {
+  type AppErrorNotice,
+  useDirectorStore,
+} from '../model/useDirectorStore';
 import {
   isWaitingForUser,
   missionLabel,
@@ -179,7 +182,7 @@ function DirectorViews() {
   useFlukeEventsLive();
   const view = useDirectorStore((s) => s.view);
   const pinned = useDirectorStore((s) => s.pinned);
-  const context = useDirectorUiContext();
+  const { context } = useDirectorUiContext();
   const { summary } = useFocusedMission();
   useSyncUiContext(summary?.mission.id ?? null, context);
 
@@ -275,7 +278,7 @@ export function FlukePage() {
   const { t } = useTranslation('common');
   const { summary, isLoading } = useFocusedMission();
   const missionId = summary?.mission.id ?? null;
-  const context = useDirectorUiContext();
+  const { label: context } = useDirectorUiContext();
   const { data: detail } = useMission(missionId);
   const { defaultLayout, onLayoutChange } = useDefaultLayout({
     storage: localStorage,

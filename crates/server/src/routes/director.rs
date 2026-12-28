@@ -701,6 +701,7 @@ async fn deliver_events(deployment: &DeploymentImpl) -> Result<(), ApiError> {
         Json(crate::routes::sessions::CreateFollowUpAttempt {
             prompt: director::events_message(&worth),
             executor_config,
+            ui_context: None,
             retry_process_id: None,
             force_when_dirty: None,
             perform_git_reset: None,
@@ -767,6 +768,7 @@ async fn director_turn(
         Json(crate::routes::sessions::CreateFollowUpAttempt {
             prompt: text,
             executor_config,
+            ui_context: None,
             retry_process_id: None,
             force_when_dirty: None,
             perform_git_reset: None,

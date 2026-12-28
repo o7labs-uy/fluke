@@ -693,7 +693,12 @@ export type RefreshRelaySigningSessionRequest = { client_id: string, timestamp: 
 
 export type RefreshRelaySigningSessionResponse = { signing_session_id: string, };
 
-export type CreateFollowUpAttempt = { prompt: string, executor_config: ExecutorConfig, retry_process_id: string | null, force_when_dirty: boolean | null, perform_git_reset: boolean | null, };
+export type CreateFollowUpAttempt = { prompt: string, executor_config: ExecutorConfig, retry_process_id: string | null, force_when_dirty: boolean | null, perform_git_reset: boolean | null, 
+/**
+ * Where the user is in the app when sending (selected repo, screen).
+ * Only Fluke's sessions use it; without it the last known one stays.
+ */
+ui_context?: string, };
 
 export type ResetProcessRequest = { process_id: string, force_when_dirty: boolean | null, perform_git_reset: boolean | null, };
 
@@ -913,6 +918,11 @@ loop_state: string | null,
  * orchestrator at the moment of failure; null otherwise.
  */
 failure_reason: string | null, 
+/**
+ * `.vk/actions.json` ingest error (reason + declared content excerpt).
+ * The task did not fail because of it; shown regardless of status.
+ */
+ingest_error?: string | null, 
 /**
  * Per-task override for the estimated man-hours saved. `null` = use the
  * installation default; a number replaces the default for aggregation

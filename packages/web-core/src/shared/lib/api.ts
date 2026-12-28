@@ -137,6 +137,7 @@ import { createWorkspaceWithSession } from '@/shared/types/attempt';
 import { resolveHostRequestScope } from '@/shared/lib/hostRequestScope';
 import { makeRequest as makeRemoteRequest } from '@/shared/lib/remoteApi';
 import { makeLocalApiRequest } from '@/shared/lib/localApiTransport';
+import { getUiContext } from '@/shared/lib/uiContext';
 import type {
   GithubOwner,
   GithubPublishClient,
@@ -419,7 +420,7 @@ export const sessionsApi = {
   ): Promise<ExecutionProcess> => {
     const response = await makeRequest(`/api/sessions/${sessionId}/follow-up`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ui_context: getUiContext(), ...data }),
     });
     return handleApiResponse<ExecutionProcess>(response);
   },

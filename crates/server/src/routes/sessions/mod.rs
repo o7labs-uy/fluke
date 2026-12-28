@@ -112,6 +112,10 @@ pub struct CreateFollowUpAttempt {
     pub retry_process_id: Option<Uuid>,
     pub force_when_dirty: Option<bool>,
     pub perform_git_reset: Option<bool>,
+    /// Where the user is in the app when sending (selected repo, screen).
+    /// Only Fluke's sessions use it; without it the last known one stays.
+    #[ts(optional)]
+    pub ui_context: Option<String>,
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -139,6 +143,12 @@ pub async fn follow_up(
             director::executor_config(&*deployment.config().read().await, &worker)
                 .map_err(ApiError::BadRequest)?;
         director::on_user_message(pool, &mission, &payload.prompt).await?;
+        // Saved with the message itself, so the turn never starts with the
+        // repo the user had selected before.
+        if let Some(ctx) = &payload.ui_context {
+            db::models::mission::Mission::set_ui_context(pool, mission.id, Some(ctx.as_str()))
+                .await?;
+        }
         // The default agent changed since this conversation started (Claude →
         // Codex, …): a CLI session can't switch agents, so the mission goes
         // on in a new session. Fluke's memory lives in the db and carries over.
