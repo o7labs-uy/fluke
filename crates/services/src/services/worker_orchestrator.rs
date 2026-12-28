@@ -5597,6 +5597,8 @@ fn build_worker_prompt(soul: &str, task_prompt: &str, target_branch: &str, role:
         prompt.push_str("\n\n---\n\n");
         prompt.push_str(ANALYST_EXECUTION_LABELS_CONTRACT);
     }
+    prompt.push_str("\n\n---\n\n");
+    prompt.push_str(crate::services::base_instructions::LANGUAGE_RULE);
     prompt
 }
 
@@ -5688,6 +5690,23 @@ mod tests {
         let task_pos = prompt.find("do it").unwrap();
         assert!(base_pos < soul_pos);
         assert!(soul_pos < task_pos);
+    }
+
+    /// Every role closes with the language rule, after any English contract.
+    #[test]
+    fn every_role_prompt_ends_with_the_language_rule() {
+        for role in [
+            ROLE_DEVELOPER,
+            ROLE_ANALYST,
+            ROLE_DESIGNER,
+            db::models::worker::ROLE_REVIEWER,
+        ] {
+            let prompt = build_worker_prompt("soul", "hacelo", "main", role);
+            assert!(
+                prompt.ends_with(crate::services::base_instructions::LANGUAGE_RULE),
+                "{role}"
+            );
+        }
     }
 
     /// The env var precedence tests share a single process-global variable,
@@ -5807,7 +5826,7 @@ mod tests {
             contract_pos < labels_pos,
             "labels contract must come after the outbox contract it refines"
         );
-        assert!(prompt.trim_end().ends_with("crosses that line."));
+        assert!(prompt.contains("crosses that line.\n\n---\n\n[LANGUAGE]"));
     }
 
     /// The label convention IS the execution-graph feature: there is no
