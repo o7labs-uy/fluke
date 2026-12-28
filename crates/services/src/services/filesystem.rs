@@ -312,10 +312,50 @@ impl FilesystemService {
         Ok(())
     }
 
+    /// Available drives. `current_path` is empty: this level is not a folder
+    /// that can be selected.
+    #[cfg(windows)]
+    async fn list_drives() -> DirectoryListResponse {
+        let probes = (b'A'..=b'Z').map(|letter| async move {
+            let root = format!("{}:\\", letter as char);
+            // Disconnected network drives can block for a long time.
+            let exists = tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                tokio::fs::try_exists(root.clone()),
+            )
+            .await;
+            matches!(exists, Ok(Ok(true))).then(|| DirectoryEntry {
+                name: root.clone(),
+                path: PathBuf::from(root),
+                is_directory: true,
+                is_git_repo: false,
+                last_modified: None,
+            })
+        });
+
+        DirectoryListResponse {
+            entries: futures::future::join_all(probes)
+                .await
+                .into_iter()
+                .flatten()
+                .collect(),
+            current_path: String::new(),
+        }
+    }
+
     pub async fn list_directory(
         &self,
         path: Option<String>,
     ) -> Result<DirectoryListResponse, FilesystemError> {
+        // Windows has no single root: "/" lists the drives instead.
+        #[cfg(windows)]
+        if path.as_deref() == Some("/") {
+            return Ok(Self::list_drives().await);
+        }
+        // A bare "D:" means the current directory of that drive, not its root.
+        #[cfg(windows)]
+        let path = path.map(|p| if p.ends_with(':') { p + "\\" } else { p });
+
         let path = path
             .map(PathBuf::from)
             .unwrap_or_else(Self::get_home_directory);

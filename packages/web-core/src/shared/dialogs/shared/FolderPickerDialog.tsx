@@ -24,6 +24,7 @@ import { fileSystemApi } from '@/shared/lib/api';
 import { DirectoryEntry, DirectoryListResponse } from 'shared/types';
 import { create, useModal } from '@ebay/nice-modal-react';
 import { defineModal } from '@/shared/lib/modals';
+import { getParentDirectory } from '@/shared/lib/parentDirectory';
 
 export interface FolderPickerDialogProps {
   value?: string;
@@ -100,8 +101,7 @@ const FolderPickerDialogImpl = create<FolderPickerDialogProps>(
     };
 
     const handleParentDirectory = () => {
-      const parentPath = currentPath.split('/').slice(0, -1).join('/');
-      const newPath = parentPath || '/';
+      const newPath = getParentDirectory(currentPath);
       loadDirectory(newPath);
       setManualPath(newPath);
     };
@@ -215,7 +215,7 @@ const FolderPickerDialogImpl = create<FolderPickerDialogProps>(
                   <ChevronUp className="h-4 w-4" />
                 </Button>
                 <div className="text-sm text-muted-foreground flex-1 truncate min-w-0">
-                  {currentPath || 'Home'}
+                  {currentPath}
                 </div>
                 <Button
                   onClick={handleSelectCurrent}
