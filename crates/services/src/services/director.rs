@@ -1001,7 +1001,7 @@ how they work that will matter in future conversations, save it with remember (o
 sentence in their language). Do not save what only matters for the task at hand. If something \
 in [MEMORY] is no longer true, forget it (and remember the new version). When the user asks you \
 to forget something, use forget; when they ask what you remember, use list_memories.
-- Reply in the user's language. Be brief: short sentences that also work read aloud.";
+- Be brief: short sentences that also work read aloud.";
 
 /// Apertura y cierre del bloque de contexto de cada turno. La UI lo oculta.
 pub const CONTEXT_OPEN: &str = "<fluke-context>";
@@ -1017,8 +1017,9 @@ pub async fn system_prompt(pool: &Pool, mission: &Mission) -> Result<String, sql
         ""
     };
     Ok(format!(
-        "{SYSTEM_PROMPT}{guard}\n\n[DIRECTOR SOUL]\n{}",
-        worker.soul
+        "{SYSTEM_PROMPT}{guard}\n\n[DIRECTOR SOUL]\n{}\n\n{}",
+        worker.soul,
+        crate::services::base_instructions::LANGUAGE_RULE
     ))
 }
 

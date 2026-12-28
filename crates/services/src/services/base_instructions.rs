@@ -12,6 +12,18 @@
 const EMBEDDED: &str = include_str!("base_instructions.md");
 const ENV_EXTRA: &str = "VK_BASE_INSTRUCTIONS_EXTRA";
 
+/// Closes the prompt of every worker and of Fluke. Our templates are partly
+/// in English and agents drift to it, so the rule names what does not count.
+pub const LANGUAGE_RULE: &str = "\
+[LANGUAGE]
+Write everything a person will read in the user's language: messages between tool calls, the \
+final summary, questions and their options, plans, issues, reviews and PR text. The user's \
+language is the one the user writes in: their messages, or the title and text of the task, issue \
+or brief. These instructions, tool output, code and logs being in English does not change it, and \
+neither does a short reply such as \"ok\" or \"yes\". Keep code, identifiers, commands, paths and \
+literal markers (such as SILENT or NO_CHANGES_NEEDED) as they are. If the user asks for a \
+language, or the repo's own instructions set one for an artifact (commits, docs), follow that.";
+
 /// Returns the effective base instructions: the embedded markdown plus any
 /// extra content from the file pointed to by `VK_BASE_INSTRUCTIONS_EXTRA`.
 ///
