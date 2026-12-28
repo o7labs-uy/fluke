@@ -632,9 +632,20 @@ async fn ensure_guard(
     use db::models::fluke_event::FlukeGuard;
     let pool = &deployment.db().pool;
     if let Some(guard) = FlukeGuard::get(pool).await?
-        && Mission::find_by_id(pool, guard.mission_id).await?.is_some()
+        && let Some(mission) = Mission::find_by_id(pool, guard.mission_id).await?
     {
-        return Ok(Some(guard));
+        // Older guards run in a user repo. If its folder is gone every turn
+        // fails, so Fluke moves to its own folder; the old thread is kept.
+        let repos =
+            db::models::workspace_repo::WorkspaceRepo::find_repos_for_workspace(
+                pool,
+                mission.workspace_id,
+            )
+            .await?;
+        if repos.iter().all(|r| r.path.exists()) {
+            return Ok(Some(guard));
+        }
+        tracing::warn!("Fluke's conversation runs in a missing repo folder; starting a new one");
     }
     let home = ensure_fluke_home(deployment).await?;
     let mission = new_mission_in(deployment, home.id).await?;

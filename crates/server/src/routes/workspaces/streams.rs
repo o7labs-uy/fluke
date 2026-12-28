@@ -5,7 +5,7 @@ use axum::{
 };
 use deployment::Deployment;
 use serde::Deserialize;
-use services::services::container::ContainerService;
+use services::services::container::{ContainerError, ContainerService};
 
 use crate::{
     DeploymentImpl,
@@ -61,10 +61,22 @@ async fn handle_workspace_diff_ws(
     use futures_util::{StreamExt, TryStreamExt};
     use utils::log_msg::LogMsg;
 
-    let stream = deployment
+    let stream = match deployment
         .container()
         .stream_diff(&workspace, stats_only)
-        .await?;
+        .await
+    {
+        Ok(stream) => stream,
+        Err(ContainerError::GitServiceError(e)) if e.is_repo_folder_missing() => {
+            // `Finished` tells the client not to reconnect: it would retry
+            // every few seconds for a folder that is not there.
+            socket
+                .send(LogMsg::Finished.to_ws_message_unchecked())
+                .await?;
+            return Err(e.into());
+        }
+        Err(e) => return Err(e.into()),
+    };
 
     let mut stream = stream.map_ok(|msg: LogMsg| msg.to_ws_message_unchecked());
 

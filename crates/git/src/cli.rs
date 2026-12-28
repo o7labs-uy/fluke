@@ -18,7 +18,7 @@
 use std::{
     ffi::{OsStr, OsString},
     io::Write as _,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -31,6 +31,9 @@ use super::Commit;
 pub enum GitCliError {
     #[error("git executable not found or not runnable")]
     NotAvailable,
+    /// The folder was moved or deleted after the repo was registered.
+    #[error("repository folder does not exist: {}", .0.display())]
+    RepoFolderMissing(PathBuf),
     #[error("git command failed: {0}")]
     CommandFailed(String),
     #[error("authentication failed: {0}")]
@@ -852,6 +855,9 @@ impl GitCli {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        if !repo_path.exists() {
+            return Err(GitCliError::RepoFolderMissing(repo_path.to_path_buf()));
+        }
         self.ensure_available()?;
         let git = resolve_executable_path_blocking("git").ok_or(GitCliError::NotAvailable)?;
         let mut cmd = Command::new(&git);

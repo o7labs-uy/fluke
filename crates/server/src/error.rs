@@ -420,6 +420,15 @@ impl IntoResponse for ApiError {
                     ),
                 )
             }
+            ApiError::GitService(GitServiceError::GitCLI(git::GitCliError::RepoFolderMissing(
+                path,
+            ))) => ErrorInfo::conflict(
+                "RepoFolderMissing",
+                format!(
+                    "The repository folder '{}' no longer exists. Move it back or add the repository again from its new location.",
+                    path.display()
+                ),
+            ),
             ApiError::GitService(e) => ErrorInfo::with_status(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "GitServiceError",
