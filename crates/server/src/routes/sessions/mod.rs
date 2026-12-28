@@ -219,7 +219,25 @@ pub async fn follow_up(
             .await?;
     }
 
-    let latest_session_info = CodingAgentTurn::find_latest_session_info(pool, session.id).await?;
+    let mut latest_session_info =
+        CodingAgentTurn::find_latest_session_info(pool, session.id).await?;
+
+    // Fluke's standing conversation never ends: once its context is big, the
+    // same chat goes on in a new agent session.
+    if payload.retry_process_id.is_none()
+        && let Some(mission) =
+            db::models::mission::Mission::find_by_session_id(pool, session.id).await?
+        && let Some(info) = &latest_session_info
+        && services::services::director::guard_needs_fresh_start(
+            pool,
+            mission.id,
+            &info.session_id,
+        )
+        .await?
+    {
+        executors::executors::claude::persistent::evict(&info.session_id).await;
+        latest_session_info = None;
+    }
 
     let prompt = payload.prompt;
 
