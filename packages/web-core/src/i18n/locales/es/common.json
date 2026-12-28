@@ -89,7 +89,8 @@
     "browserDefault": "Predeterminado del navegador"
   },
   "states": {
-    "loading": "Cargando..."
+    "loading": "Cargando...",
+    "startingUp": "Todavía está arrancando. fluke se abre solo cuando esté listo."
   },
   "orgSwitcher": {
     "organizations": "Organizaciones",

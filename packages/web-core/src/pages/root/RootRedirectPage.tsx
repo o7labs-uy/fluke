@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
+import { LoadingScreen } from '@/shared/components/LoadingScreen';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 
 export function RootRedirectPage() {
@@ -19,9 +20,5 @@ export function RootRedirectPage() {
     appNavigation.goToDashboard({ replace: true });
   }, [appNavigation, config, loading]);
 
-  return (
-    <div className="h-screen bg-primary flex items-center justify-center">
-      <p className="text-low">Loading...</p>
-    </div>
-  );
+  return <LoadingScreen />;
 }

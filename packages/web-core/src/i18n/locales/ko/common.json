@@ -75,7 +75,8 @@
     "browserDefault": "브라우저 기본값"
   },
   "states": {
-    "loading": "로딩 중..."
+    "loading": "로딩 중...",
+    "startingUp": "아직 시작하는 중입니다. 준비되면 fluke가 자동으로 열립니다."
   },
   "orgSwitcher": {
     "organizations": "조직",

@@ -34,7 +34,8 @@
     "selectOption": "Sélectionner une option..."
   },
   "states": {
-    "loading": "Chargement..."
+    "loading": "Chargement...",
+    "startingUp": "Démarrage en cours. fluke s'ouvrira tout seul dès qu'il sera prêt."
   },
   "language": {
     "browserDefault": "Par défaut du navigateur"

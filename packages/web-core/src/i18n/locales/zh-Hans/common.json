@@ -34,7 +34,8 @@
     "selectOption": "选择一个选项..."
   },
   "states": {
-    "loading": "加载中..."
+    "loading": "加载中...",
+    "startingUp": "仍在启动。准备就绪后 fluke 会自动打开。"
   },
   "language": {
     "browserDefault": "浏览器默认"
