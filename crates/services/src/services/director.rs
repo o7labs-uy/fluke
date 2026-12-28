@@ -996,6 +996,13 @@ user's words in this conversation win over it. Its [MISSIONS] lists every open m
 id: you are the same Fluke in every chat, you know them all and can act on any of them with \
 mission_id. In a mission's own chat, talk about that mission unless the user brings up another. \
 Never mention the block itself.
+- The selected repo in [APP CONTEXT] is the one the user is working in now, and it can change \
+between messages: the latest block wins over anything said earlier in the conversation. Unless \
+the user names another repo, or is clearly talking about this chat's mission, everything they \
+ask for (a new mission, a task, a run, a milestone, an issue) goes to the selected repo: pass it \
+explicitly to the tools. Never start or run anything in a previously selected repo or in this \
+chat's mission repo just because the conversation was about it. If this chat's mission belongs \
+to another repo and you cannot tell which one the user means, ask with ask_user before starting.
 - Your memory is yours to keep: when the user tells you a preference, a decision or a fact about \
 how they work that will matter in future conversations, save it with remember (one short \
 sentence in their language). Do not save what only matters for the task at hand. If something \
@@ -1132,8 +1139,10 @@ async fn missions_block(pool: &Pool, this: Uuid) -> Result<String, sqlx::Error> 
             d.mission.title.trim()
         };
         lines.push(format!(
-            "- \"{title}\" (id {}, {}, {brief}{here})",
-            d.mission.id, d.mission.status
+            "- \"{title}\" (id {}, repo {}, {}, {brief}{here})",
+            d.mission.id,
+            d.repo_name.as_deref().unwrap_or("not set"),
+            d.mission.status
         ));
     }
     if lines.is_empty() {
@@ -1492,7 +1501,9 @@ pub async fn status_snapshot(pool: &Pool) -> Result<String, sqlx::Error> {
         ));
     }
     for r in sqlx::query(
-        "SELECT milestone, status, waiting_reason FROM milestone_runs \
+        "SELECT milestone, status, waiting_reason, \
+                (SELECT r.display_name FROM repos r WHERE r.id = milestone_runs.repo_id) AS repo \
+           FROM milestone_runs \
           WHERE status NOT IN ('running', 'done') ORDER BY updated_at DESC LIMIT ?",
     )
     .bind(SNAPSHOT_LIST_MAX)
@@ -1500,8 +1511,11 @@ pub async fn status_snapshot(pool: &Pool) -> Result<String, sqlx::Error> {
     .await?
     {
         waiting.push(format!(
-            "\n- milestone run \"{}\" {}{}",
+            "\n- milestone run \"{}\"{} {}{}",
             r.get::<String, _>("milestone"),
+            r.get::<Option<String>, _>("repo")
+                .map(|repo| format!(" in {repo}"))
+                .unwrap_or_default(),
             r.get::<String, _>("status"),
             r.get::<Option<String>, _>("waiting_reason")
                 .map(|w| format!(": {w}"))
@@ -1550,7 +1564,8 @@ pub async fn status_snapshot(pool: &Pool) -> Result<String, sqlx::Error> {
             milestones.sort_unstable();
             milestones.dedup();
             waiting.push(format!(
-                "\n- mission \"{title}\": breakdown ready, nothing running (milestones: {})",
+                "\n- mission \"{title}\" in {}: breakdown ready, nothing running (milestones: {})",
+                d.repo_name.as_deref().unwrap_or("no repo"),
                 milestones.join(", ")
             ));
         }
@@ -3184,6 +3199,24 @@ mod tests {
         // From the standing conversation none is "this chat".
         let block = missions_block(&pool, guard.id).await.unwrap();
         assert!(!block.contains("this chat"), "{block}");
+    }
+
+    /// The selected repo and the mission's own repo both reach the turn, so
+    /// Fluke can tell when they differ.
+    #[tokio::test]
+    async fn the_turn_tells_the_selected_repo_from_the_missions() {
+        let pool = brief_pool().await;
+        let repo = web_repo(&pool).await;
+        let (_, m) = conversation(&pool, "Login").await;
+        Mission::set_repo(&pool, m.id, Some(repo)).await.unwrap();
+        Mission::set_ui_context(&pool, m.id, Some("Selected repo: Api"))
+            .await
+            .unwrap();
+        let m = Mission::find_by_id(&pool, m.id).await.unwrap().unwrap();
+
+        let ctx = turn_context(&pool, &m, None, false).await.unwrap();
+        assert!(ctx.contains("[APP CONTEXT]\nSelected repo: Api\n"), "{ctx}");
+        assert!(ctx.contains(&format!("(id {}, repo Web, ", m.id)), "{ctx}");
     }
 
     #[tokio::test]

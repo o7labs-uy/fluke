@@ -9,6 +9,7 @@ import {
   type UpdateMissionRequest,
 } from 'shared/types';
 import { missionsApi, repoApi, sessionsApi } from '@/shared/lib/api';
+import { setUiContext } from '@/shared/lib/uiContext';
 import { useRepos } from '@/shared/hooks/useRepos';
 import { useCurrentAppDestination } from '@/shared/hooks/useCurrentAppDestination';
 import { useSelectedRepoStore } from '@/shared/stores/useSelectedRepoStore';
@@ -278,8 +279,12 @@ const SECTION_KEYS: Record<string, string> = {
   'source-control': 'appBar.sourceControl',
 };
 
-/** "TallerMecanico › Kanban": where the user is in the app. */
-export function useDirectorUiContext(): string {
+/**
+ * Where the user is in the app: `label` for the UI ("TallerMecanico ›
+ * Kanban") and `context` for Fluke, with the repo spelled out so it can't be
+ * taken for a screen name.
+ */
+export function useDirectorUiContext(): { label: string; context: string } {
   const { t } = useTranslation('common');
   const destination = useCurrentAppDestination();
   const { repos } = useRepos();
@@ -290,18 +295,35 @@ export function useDirectorUiContext(): string {
     const section = SECTION_KEYS[kind]
       ? t(SECTION_KEYS[kind], { defaultValue: kind })
       : kind;
-    const parts = [repo?.display_name || repo?.name, section].filter(Boolean);
-    if (destination && 'workspaceId' in destination) {
-      parts.push(`workspace ${destination.workspaceId}`);
-    }
-    return parts.join(' › ');
+    const workspace =
+      destination && 'workspaceId' in destination
+        ? `workspace ${destination.workspaceId}`
+        : '';
+    const repoName = repo?.display_name || repo?.name;
+    return {
+      label: [repoName, section, workspace].filter(Boolean).join(' › '),
+      // Until the repos load there is nothing reliable to tell.
+      context: repo
+        ? [
+            `Selected repo: ${repoName} (id ${repo.id})`,
+            `Screen: ${[section, workspace].filter(Boolean).join(', ')}`,
+          ].join('\n')
+        : '',
+    };
   }, [t, destination, repo]);
 }
 
-/** Keeps the active mission's `ui_context` in sync with where the user is. */
+/**
+ * Keeps `ui_context` in sync with where the user is: at once for the next
+ * message, and stored in the active mission for turns that start without one
+ * (queued messages, app events).
+ */
 export function useSyncUiContext(missionId: string | null, context: string) {
   const update = useUpdateMission(missionId ?? '');
   const { mutate } = update;
+  useEffect(() => {
+    if (context) setUiContext(context);
+  }, [context]);
   useEffect(() => {
     if (!missionId || !context) return;
     const timer = setTimeout(() => mutate({ ui_context: context }), 500);
