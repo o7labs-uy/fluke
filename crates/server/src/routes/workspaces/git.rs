@@ -466,9 +466,12 @@ pub async fn get_workspace_branch_status(
 
                 let has_uncommitted_changes = uncommitted_count.map(|c| c > 0);
 
-                let is_target_remote = deployment
-                    .git()
-                    .is_remote_branch(&repo.path, &target_branch)?;
+                // The repo folder may have been moved or deleted: degrade like
+                // the rest of the status instead of failing every poll.
+                let is_target_remote = repo.path.exists()
+                    && deployment
+                        .git()
+                        .is_remote_branch(&repo.path, &target_branch)?;
 
                 // The branch itself may not exist yet for a queued workspace —
                 // ahead/behind stays null rather than erroring the whole poll.

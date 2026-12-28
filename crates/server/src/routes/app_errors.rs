@@ -19,7 +19,7 @@ use utils::{
 use crate::DeploymentImpl;
 
 /// Repository that receives issues created from app errors.
-const BUG_REPORT_REPO: &str = "mdevel-uy/fluke";
+const BUG_REPORT_REPO: &str = "o7labs-uy/fluke";
 const MAX_TITLE_CHARS: usize = 100;
 
 pub fn router() -> Router<DeploymentImpl> {
@@ -444,7 +444,7 @@ mod tests {
         let created = report_bug_with(&fingerprint, "/", |payload| async move {
             let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
             assert_eq!(v["labels"][0], "bug");
-            Ok(r#"{"number":42,"html_url":"https://github.com/mdevel-uy/fluke/issues/42"}"#.into())
+            Ok(r#"{"number":42,"html_url":"https://github.com/o7labs-uy/fluke/issues/42"}"#.into())
         })
         .await
         .unwrap();

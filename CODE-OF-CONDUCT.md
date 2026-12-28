@@ -60,7 +60,7 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported privately to the fluke maintainers through
-[GitHub private reporting](https://github.com/mdevel-uy/fluke/security/advisories/new),
+[GitHub private reporting](https://github.com/o7labs-uy/fluke/security/advisories/new),
 with "Code of Conduct" in the title.
 All complaints will be reviewed and investigated promptly and fairly.
 
