@@ -70,7 +70,11 @@ pub async fn director_mcp_config_file(url: &str) -> Option<PathBuf> {
 async fn write_config(server: &str, dir_name: &str, url: &str) -> Option<PathBuf> {
     let key = url.rsplit('/').next().unwrap_or("default");
     let config = serde_json::json!({
-        "mcpServers": { server: { "type": "http", "url": url } }
+        // Fluke's tools are in its prompt from the start: otherwise it
+        // spends a step searching for them before the first call.
+        "mcpServers": { server: {
+            "type": "http", "url": url, "alwaysLoad": server == "fluke_director"
+        } }
     });
     let dir = crate::assets::asset_dir().join(dir_name);
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {

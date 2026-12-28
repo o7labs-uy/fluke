@@ -662,7 +662,7 @@ async fn ensure_fluke_home(
 }
 
 async fn deliver_events(deployment: &DeploymentImpl) -> Result<(), ApiError> {
-    use db::models::fluke_event::{FlukeEvent, FlukeGuard, SEVERITY_PROGRESS};
+    use db::models::fluke_event::{FlukeEvent, FlukeGuard};
     let pool = &deployment.db().pool;
     // Until the server knows its own address, Fluke would start without its MCP.
     if utils::plan_mcp::director_url_for_session("").is_none() {
@@ -675,10 +675,10 @@ async fn deliver_events(deployment: &DeploymentImpl) -> Result<(), ApiError> {
     let Some(last) = events.last().map(|e| e.id) else {
         return Ok(());
     };
-    // Progress is for the UI; the guard's own mission events are Fluke's.
+    // Routine is for the UI; the guard's own mission events are Fluke's.
     let worth: Vec<FlukeEvent> = events
         .into_iter()
-        .filter(|e| e.severity != SEVERITY_PROGRESS && e.subject_id != Some(guard.mission_id))
+        .filter(|e| director::wakes_fluke(e) && e.subject_id != Some(guard.mission_id))
         .collect();
     if worth.is_empty() {
         FlukeGuard::advance(pool, last, false).await?;

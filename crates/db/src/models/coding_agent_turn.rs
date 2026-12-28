@@ -56,6 +56,51 @@ impl CodingAgentTurn {
         .await
     }
 
+    /// Size of the agent conversation's context, in tokens, as of its last
+    /// measured turn.
+    pub async fn context_tokens(
+        pool: &SqlitePool,
+        agent_session_id: &str,
+    ) -> Result<Option<i64>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT ep.input_tokens + COALESCE(ep.cache_creation_tokens, 0)
+                    + COALESCE(ep.cache_read_tokens, 0)
+               FROM execution_processes ep
+               JOIN coding_agent_turns cat ON ep.id = cat.execution_process_id
+              WHERE cat.agent_session_id = ?1 AND ep.dropped = FALSE
+                AND ep.input_tokens IS NOT NULL
+              ORDER BY ep.created_at DESC LIMIT 1",
+        )
+        .bind(agent_session_id)
+        .fetch_optional(pool)
+        .await
+    }
+
+    /// The last `limit` answered turns of a session, oldest first: what the
+    /// user (or the app) wrote and what the agent replied.
+    pub async fn recent_exchanges(
+        pool: &SqlitePool,
+        session_id: Uuid,
+        limit: i64,
+        skip_reply: &str,
+    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+        let mut rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT COALESCE(cat.prompt, ''), cat.summary
+               FROM execution_processes ep
+               JOIN coding_agent_turns cat ON ep.id = cat.execution_process_id
+              WHERE ep.session_id = ?1 AND ep.dropped = FALSE
+                AND cat.summary IS NOT NULL AND trim(cat.summary) NOT IN ('', ?3)
+              ORDER BY ep.created_at DESC LIMIT ?2",
+        )
+        .bind(session_id)
+        .bind(limit)
+        .bind(skip_reply)
+        .fetch_all(pool)
+        .await?;
+        rows.reverse();
+        Ok(rows)
+    }
+
     /// Find session info from the latest coding agent turn produced by a
     /// specific executor. agent_session_id values are opaque strings issued by
     /// the executor CLI (Claude Code, Codex, Gemini, ...), so a session_id
