@@ -1433,8 +1433,8 @@
             "hint": "It waits for your answer."
           },
           "failed": {
-            "title": "The same thing fails several times in a row",
-            "hint": "Tests or CI red after N attempts."
+            "title": "The phase ended with an error",
+            "hint": "The agent failed or left no valid deliverable."
           },
           "review_cap": {
             "title": "The review rounds run out",

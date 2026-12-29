@@ -1433,8 +1433,8 @@
             "hint": "Queda esperando tu respuesta."
           },
           "failed": {
-            "title": "Falla lo mismo varias veces seguidas",
-            "hint": "Tests o CI en rojo después de N intentos."
+            "title": "La fase terminó con un error",
+            "hint": "El agente falló o no dejó una entrega válida."
           },
           "review_cap": {
             "title": "Se agotan las rondas de review",
