@@ -26,6 +26,7 @@ use crate::DeploymentImpl;
 /// Repository that receives issues created from app errors.
 const BUG_REPORT_REPO: &str = "o7labs-uy/fluke";
 const MAX_TITLE_CHARS: usize = 100;
+const MAX_LOG_LINES: usize = 50;
 /// Issues closed longer ago than this do not count: the error came back.
 const RECENT_DAYS: i64 = 90;
 /// How long a new error may stay hidden while its issue is searched.
@@ -40,6 +41,7 @@ pub fn router() -> Router<DeploymentImpl> {
         .route("/app-errors", get(snapshot))
         .route("/app-errors/{fingerprint}/ignore", post(ignore))
         .route("/app-errors/{fingerprint}/report-bug", post(report_bug))
+        .route("/app-errors/{fingerprint}/report-preview", get(report_preview))
         .layer(DefaultBodyLimit::max(32 * 1024))
 }
 
@@ -87,7 +89,34 @@ fn fenced(text: &str) -> String {
     format!("{fence}\n{text}\n{fence}")
 }
 
-fn issue_body(error: &AppErrorSummary, screen: &str) -> String {
+/// Stack and log sections from the captured context (empty when none).
+fn context_sections(context: &ErrorContext) -> String {
+    let mut out = String::new();
+    let mut section = |title: &str, text: &str| {
+        let text = text.trim();
+        if !text.is_empty() {
+            out.push_str(&format!("## {title}\n\n{}\n\n", fenced(text)));
+        }
+    };
+    if let Some(stack) = &context.stack {
+        section("Stack", stack);
+    }
+    if let Some(stack) = &context.component_stack {
+        section("Component stack", stack);
+    }
+    let skip = context.logs.len().saturating_sub(MAX_LOG_LINES);
+    section("Recent log", &context.logs[skip..].join("\n"));
+    out
+}
+
+/// Body of the issue. Everything is redacted (home paths, user names, known
+/// tokens) because it is published; the fingerprint line is left intact.
+fn issue_body(error: &AppErrorSummary, context: Option<&ErrorContext>, screen: &str) -> String {
+    let extra = context.map(context_sections).unwrap_or_default();
+    app_errors::redact(&issue_body_raw(error, &extra, screen))
+}
+
+fn issue_body_raw(error: &AppErrorSummary, extra: &str, screen: &str) -> String {
     let screen = screen.split_whitespace().collect::<Vec<_>>().join(" ");
     format!(
         "Reported from the app error notice.\n\n\
@@ -100,10 +129,11 @@ fn issue_body(error: &AppErrorSummary, screen: &str) -> String {
          - Screen: `{screen}` (UI route open when the notice was reported; the error may have happened on an earlier screen)\n\
          - Source: `{source}`\n\
          - Location: `{location}`\n\n\
-         ## Environment\n\n\
+         {extra}## Environment\n\n\
          - App version: {version}\n\
          - OS: {os}\n\n\
          Fingerprint: {fingerprint}\n",
+        extra = extra,
         message = fenced(&error.message),
         first = iso(error.first_seen),
         last = iso(error.last_seen),
@@ -397,6 +427,39 @@ where
     errors
 }
 
+/// Exactly what would be published: title and redacted body, with the stack
+/// and log context captured for this error. Used by the preview and by create.
+fn build_report(error: &AppErrorSummary, fingerprint: &str, screen: &str) -> (String, String) {
+    let context = app_errors::find_error(fingerprint).map(|e| e.context);
+    (
+        issue_title(&app_errors::redact(&error.message)),
+        issue_body(error, context.as_ref(), screen),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct PreviewQuery {
+    #[serde(default)]
+    screen: String,
+}
+
+/// Preview shown to the user before authorizing; nothing is sent anywhere.
+async fn report_preview(
+    Path(fingerprint): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<PreviewQuery>,
+) -> Response {
+    if !valid_fingerprint(&fingerprint) || query.screen.len() > 512 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match app_errors::find(&fingerprint) {
+        Some(error) => {
+            let (title, body) = build_report(&error, &fingerprint, &query.screen);
+            Json(serde_json::json!({ "title": title, "body": body })).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, Json(ReportFailure::code("gone"))).into_response(),
+    }
+}
+
 /// Serializes reports so a double click cannot create two issues.
 static REPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -426,9 +489,10 @@ where
         app_errors::set_reported(fingerprint, issue.clone());
         return Ok(issue);
     }
+    let (title, body) = build_report(&error, fingerprint, screen);
     let payload = serde_json::to_vec(&serde_json::json!({
-        "title": issue_title(&error.message),
-        "body": issue_body(&error, screen),
+        "title": title,
+        "body": body,
         "labels": ["bug"],
     }))
     .map_err(|_| {
@@ -603,7 +667,7 @@ mod tests {
 
     #[test]
     fn body_has_required_fields() {
-        let body = issue_body(&sample("boom ``` fence"), "/workspaces/abc");
+        let body = issue_body(&sample("boom ``` fence"), None, "/workspaces/abc");
         assert!(body.contains("boom ``` fence"));
         assert!(body.contains("fp-0123456789ab"));
         assert!(body.contains("2023-11-14T22:13:20Z"));
@@ -612,6 +676,23 @@ mod tests {
         assert!(body.contains("/workspaces/abc"));
         assert!(body.contains("server a.rs:1"));
         assert!(body.contains("````\nboom ``` fence\n````"));
+    }
+
+    #[test]
+    fn body_includes_stack_and_log_redacted_and_keeps_fingerprint() {
+        let context = ErrorContext {
+            stack: Some("at /home/alice/app/src/a.rs:1".into()),
+            logs: vec!["INFO ok".into(), "WARN token=supersecret1".into()],
+            ..Default::default()
+        };
+        let body = issue_body(&sample("boom in /Users/bob/x"), Some(&context), "/");
+        assert!(body.contains("## Stack"));
+        assert!(body.contains("## Recent log"));
+        assert!(body.contains("INFO ok"));
+        assert!(body.contains("Fingerprint: fp-0123456789ab"));
+        for leaked in ["alice", "bob", "supersecret1"] {
+            assert!(!body.contains(leaked), "{leaked} leaked: {body}");
+        }
     }
 
     #[tokio::test]
@@ -820,7 +901,7 @@ mod tests {
         assert!(search(vec![], false, 1).is_err());
         assert!(parse_search("not json", fp, cutoff).is_err());
         // What issue_body writes is what the search looks for.
-        let body = issue_body(&sample("boom"), "/");
+        let body = issue_body(&sample("boom"), None, "/");
         assert_eq!(
             search(vec![item(3, "open", None, &body)], false, 0),
             Ok(Some(3))
