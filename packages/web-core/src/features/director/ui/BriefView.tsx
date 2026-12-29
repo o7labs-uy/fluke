@@ -28,7 +28,14 @@ const AUTONOMY = ['step', 'brief_pr', 'autopilot'] as const;
  * roles the work needs, the autonomy dial and the G1 button. Completeness
  * comes from the server; this view never decides it.
  */
-export function BriefView({ detail }: { detail: MissionDetail }) {
+export function BriefView({
+  detail,
+  agentRunning,
+}: {
+  detail: MissionDetail;
+  /** Fluke is mid-reply: it may still be writing the brief. */
+  agentRunning: boolean;
+}) {
   const { t } = useTranslation('common');
   const { mission } = detail;
   const update = useUpdateMission(mission.id);
@@ -176,8 +183,10 @@ export function BriefView({ detail }: { detail: MissionDetail }) {
             </Select>
           )}
           <PrimaryButton
-            disabled={!canApprove || approve.isPending}
-            actionIcon={approve.isPending ? 'spinner' : undefined}
+            disabled={!canApprove || approve.isPending || agentRunning}
+            actionIcon={
+              approve.isPending || agentRunning ? 'spinner' : undefined
+            }
             onClick={() => approve.mutate(analystId)}
             value={t('director.brief.approve')}
           />

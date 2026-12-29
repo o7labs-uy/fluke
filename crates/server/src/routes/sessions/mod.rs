@@ -112,6 +112,10 @@ pub struct CreateFollowUpAttempt {
     pub retry_process_id: Option<Uuid>,
     pub force_when_dirty: Option<bool>,
     pub perform_git_reset: Option<bool>,
+    /// Where the user is in the app when sending (selected repo, screen).
+    /// Only Fluke's sessions use it; without it the last known one stays.
+    #[ts(optional)]
+    pub ui_context: Option<String>,
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -139,6 +143,12 @@ pub async fn follow_up(
             director::executor_config(&*deployment.config().read().await, &worker)
                 .map_err(ApiError::BadRequest)?;
         director::on_user_message(pool, &mission, &payload.prompt).await?;
+        // Saved with the message itself, so the turn never starts with the
+        // repo the user had selected before.
+        if let Some(ctx) = &payload.ui_context {
+            db::models::mission::Mission::set_ui_context(pool, mission.id, Some(ctx.as_str()))
+                .await?;
+        }
         // The default agent changed since this conversation started (Claude →
         // Codex, …): a CLI session can't switch agents, so the mission goes
         // on in a new session. Fluke's memory lives in the db and carries over.
@@ -219,7 +229,25 @@ pub async fn follow_up(
             .await?;
     }
 
-    let latest_session_info = CodingAgentTurn::find_latest_session_info(pool, session.id).await?;
+    let mut latest_session_info =
+        CodingAgentTurn::find_latest_session_info(pool, session.id).await?;
+
+    // Fluke's standing conversation never ends: once its context is big, the
+    // same chat goes on in a new agent session.
+    if payload.retry_process_id.is_none()
+        && let Some(mission) =
+            db::models::mission::Mission::find_by_session_id(pool, session.id).await?
+        && let Some(info) = &latest_session_info
+        && services::services::director::guard_needs_fresh_start(
+            pool,
+            mission.id,
+            &info.session_id,
+        )
+        .await?
+    {
+        executors::executors::claude::persistent::evict(&info.session_id).await;
+        latest_session_info = None;
+    }
 
     let prompt = payload.prompt;
 

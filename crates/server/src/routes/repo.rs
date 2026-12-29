@@ -16,6 +16,7 @@ use chrono::{DateTime, Utc};
 use db::models::{
     repo::{Repo, SearchResult, UpdateRepo},
     repo_issue::RepoIssue,
+    scratch_workspace::ScratchWorkspace,
 };
 use deployment::Deployment;
 use git::{FleetGraph, GitBranch, GitRemote};
@@ -33,7 +34,7 @@ use ts_rs::TS;
 use utils::response::ApiResponse;
 use uuid::Uuid;
 
-use super::github::GhRepoCreator;
+use super::{github::GhRepoCreator, workspaces::scratch::ensure_scratch_workspace};
 use crate::{DeploymentImpl, error::ApiError};
 
 #[derive(serde::Deserialize)]
@@ -51,6 +52,11 @@ pub struct OpenEditorResponse {
 pub struct RegisterRepoRequest {
     pub path: String,
     pub display_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RelocateRepoRequest {
+    pub path: String,
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -496,6 +502,44 @@ pub async fn get_repo(
         .repo()
         .get_by_id(&deployment.db().pool, repo_id)
         .await?;
+    Ok(ResponseJson(ApiResponse::success(repo)))
+}
+
+/// Ids of the registered repos whose folder was moved or deleted.
+pub async fn get_missing_folder_repos(
+    State(deployment): State<DeploymentImpl>,
+) -> Result<ResponseJson<ApiResponse<Vec<Uuid>>>, ApiError> {
+    let repos = Repo::list_all(&deployment.db().pool).await?;
+    let missing = repos
+        .into_iter()
+        .filter(|r| !r.path.exists())
+        .map(|r| r.id)
+        .collect();
+    Ok(ResponseJson(ApiResponse::success(missing)))
+}
+
+/// Point a repo whose folder was moved at its new location.
+pub async fn relocate_repo(
+    State(deployment): State<DeploymentImpl>,
+    Path(repo_id): Path<Uuid>,
+    ResponseJson(payload): ResponseJson<RelocateRepoRequest>,
+) -> Result<ResponseJson<ApiResponse<Repo>>, ApiError> {
+    let pool = &deployment.db().pool;
+    let repo = deployment
+        .repo()
+        .relocate(pool, deployment.git(), repo_id, &payload.path)
+        .await?;
+
+    // Fluke's conversations run on the scratch branch, which a fresh clone
+    // doesn't have; without it every message fails. The path is already
+    // saved, so a failure here is only logged.
+    if ScratchWorkspace::find_workspace_id_for_repo(pool, repo_id)
+        .await?
+        .is_some()
+        && let Err(e) = ensure_scratch_workspace(&deployment, repo_id).await
+    {
+        tracing::warn!("could not restore the scratch workspace of {repo_id}: {e}");
+    }
     Ok(ResponseJson(ApiResponse::success(repo)))
 }
 
@@ -1009,6 +1053,8 @@ pub fn router() -> Router<DeploymentImpl> {
     Router::new()
         .route("/repos", get(get_repos).post(register_repo))
         .route("/repos/recent", get(get_recent_repos))
+        .route("/repos/missing-folders", get(get_missing_folder_repos))
+        .route("/repos/{repo_id}/path", put(relocate_repo))
         .route("/repos/init", post(init_repo))
         .route("/repos/batch", post(get_repos_batch))
         .route(

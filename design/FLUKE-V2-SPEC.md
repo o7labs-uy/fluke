@@ -24,10 +24,13 @@ complements: REVIEW-LOOP-SPEC.md (loop dev↔reviewer), AGENT-ACTIONS-SPEC.md (o
 |---|-----|-------|
 | 1 | Workers con nombre, cola propia, soul y PAT cada uno | **Perfiles** (Fullstack, Backend, Frontend, Analyst, Reviewer, QA, Designer): plantillas. Instancias efímeras por fase. PAT por perfil, o el del usuario por defecto. Solo slots globales, ajustables en Settings. |
 | 2 | Plan de pasos atado al workspace del agente (`plans.workspace_id`) | **Plan de fases por issue**: TDD → desarrollo → testing → review → vueltas → merge. Tres niveles: Fluke elige la plantilla (¿diseño? ¿TDD?), el Analyst arma el flujo entre issues (waves), el dev arma el plan interno de su fase. |
+| 2b | (nota) Fase Testing y checks de CI | Los checks de CI **no son mandatorios**: un PR sin checks no bloquea Testing ni el avance del flujo. El tester evalúa el alcance del issue sobre el diff y no exige agregar checks; solo un check existente que falla cuenta como fail. |
 | 3 | Tabla de issues con agrupado opcional | **Issues centrado en milestones**: una banda por milestone con play, waves en columnas, compuertas `pm:decision`, drawer para decidir. |
 | 4 | `/analyst-desk`: pedidos directos al analista | **Solo Fluke**. Conversa, pregunta, arma el brief; con el brief aprobado encarga el despiece al perfil Analyst. |
 | 5 | Pantallas Workspaces y Source control | **Un workspace por issue**, compartido por todas las fases. Se ve en las pestañas Código y Sesiones del issue. El rail queda en Fluke, Issues, Perfiles, Settings. |
 | 6 | Una fase que se tranca queda en la sesión | **Trancado visible**: card roja + contador global + banner en el issue + drawer "Destrabar" con la explicación de Fluke, lo intentado, la pregunta del agente y salidas alternativas. |
+
+**Fase fallida y Retry (#822).** Toda fase que no puede completarse queda con la tarea en `failed`: el agente termina con error, Docs no logra publicar, o una compuerta (Testing, revisión de seguridad, etc.) no deja un veredicto válido en `.vk/*.json`, o Fluke no puede continuar el flujo tras el veredicto. Se reconoce en el plan del issue porque la fase aparece en rojo con el motivo y el botón Destrabar. En el drawer, "Reintentar" vuelve a encolar la última fase fallida sin crear tareas a mano; si el reintento vuelve a fallar, la fase sigue marcada como fallida y se puede reintentar de nuevo.
 
 ## 2. Estado del código que condiciona el plan
 
@@ -85,6 +88,10 @@ Valor visible de inmediato; funciona con los workers actuales, el "worker" de la
 | 1 | **F1.3 Drawer de decisión** · #665 | M | Lee el bloque de F0.2; opciones como tarjetas, recomendada marcada, condicionales, "Otra respuesta", preview, "Usar recomendaciones", "Devolver al analista", "Cerrar sin hacer". Reusa la publicación de #660. Requiere F0 mergeado. |
 | 2 | **F1.4 Play por milestone (orquestador)** · #666 | L | Tabla `milestone_runs`. Play encola la wave actual sin `pm:decision`; avanza cuando todos los de la wave están `done` (PR mergeado, merge humano); frena en `pm:decision` y en fallas; step mode; pausa; Reiniciar; Ejecutar todas; slots en cabecera; actualización en vivo. Hasta F2 asigna al developer con la cola más corta. |
 | 2 | **F1.5 Abrir el issue** · #667 | S | Ruta `/issues/$issueNumber` con cabecera y breadcrumb del mockup y el workspace de la tarea; card clickeable; "Abrir issue →" en el drawer; Ctrl+K por número. |
+
+Acceso al workspace (#830): la card del Plan y el nombre del worker en la Lista/agrupadas abren `/workspaces/{id}` sin hover cuando la tarea activa tiene `workspace_id`.
+
+Acceso al workspace en el detalle (#831): el drawer (visible aunque la issue esté cerrada) y el encabezado de `/issues/{n}` (con cualquier pestaña activa) muestran "Abrir workspace" cuando la tarea de la issue tiene `workspace_id` (la activa o, si no hay, la última de la issue, así que una issue mergeada con tarea `done` también lo muestra); una tarea `queued` sin workspace no lo muestra.
 
 ### F2 — Perfiles en vez de workers
 

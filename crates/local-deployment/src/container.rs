@@ -2016,12 +2016,17 @@ impl ContainerService for LocalContainerService {
                         }
                         _ => None,
                     };
+                    let fresh = matches!(
+                        executor_action.typ(),
+                        ExecutorActionType::CodingAgentInitialRequest(_)
+                    );
                     env.insert(
                         utils::plan_mcp::DIRECTOR_CONTEXT_ENV,
                         services::services::director::turn_context(
                             &self.db.pool,
                             &mission,
                             user_text,
+                            fresh,
                         )
                         .await?,
                     );

@@ -632,9 +632,20 @@ async fn ensure_guard(
     use db::models::fluke_event::FlukeGuard;
     let pool = &deployment.db().pool;
     if let Some(guard) = FlukeGuard::get(pool).await?
-        && Mission::find_by_id(pool, guard.mission_id).await?.is_some()
+        && let Some(mission) = Mission::find_by_id(pool, guard.mission_id).await?
     {
-        return Ok(Some(guard));
+        // Older guards run in a user repo. If its folder is gone every turn
+        // fails, so Fluke moves to its own folder; the old thread is kept.
+        let repos =
+            db::models::workspace_repo::WorkspaceRepo::find_repos_for_workspace(
+                pool,
+                mission.workspace_id,
+            )
+            .await?;
+        if repos.iter().all(|r| r.path.exists()) {
+            return Ok(Some(guard));
+        }
+        tracing::warn!("Fluke's conversation runs in a missing repo folder; starting a new one");
     }
     let home = ensure_fluke_home(deployment).await?;
     let mission = new_mission_in(deployment, home.id).await?;
@@ -662,7 +673,7 @@ async fn ensure_fluke_home(
 }
 
 async fn deliver_events(deployment: &DeploymentImpl) -> Result<(), ApiError> {
-    use db::models::fluke_event::{FlukeEvent, FlukeGuard, SEVERITY_PROGRESS};
+    use db::models::fluke_event::{FlukeEvent, FlukeGuard};
     let pool = &deployment.db().pool;
     // Until the server knows its own address, Fluke would start without its MCP.
     if utils::plan_mcp::director_url_for_session("").is_none() {
@@ -675,10 +686,10 @@ async fn deliver_events(deployment: &DeploymentImpl) -> Result<(), ApiError> {
     let Some(last) = events.last().map(|e| e.id) else {
         return Ok(());
     };
-    // Progress is for the UI; the guard's own mission events are Fluke's.
+    // Routine is for the UI; the guard's own mission events are Fluke's.
     let worth: Vec<FlukeEvent> = events
         .into_iter()
-        .filter(|e| e.severity != SEVERITY_PROGRESS && e.subject_id != Some(guard.mission_id))
+        .filter(|e| director::wakes_fluke(e) && e.subject_id != Some(guard.mission_id))
         .collect();
     if worth.is_empty() {
         FlukeGuard::advance(pool, last, false).await?;
@@ -701,6 +712,7 @@ async fn deliver_events(deployment: &DeploymentImpl) -> Result<(), ApiError> {
         Json(crate::routes::sessions::CreateFollowUpAttempt {
             prompt: director::events_message(&worth),
             executor_config,
+            ui_context: None,
             retry_process_id: None,
             force_when_dirty: None,
             perform_git_reset: None,
@@ -767,6 +779,7 @@ async fn director_turn(
         Json(crate::routes::sessions::CreateFollowUpAttempt {
             prompt: text,
             executor_config,
+            ui_context: None,
             retry_process_id: None,
             force_when_dirty: None,
             perform_git_reset: None,
