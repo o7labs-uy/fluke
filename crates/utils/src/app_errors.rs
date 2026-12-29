@@ -49,6 +49,10 @@ pub fn redact(text: &str) -> String {
     let rules = RULES.get_or_init(|| {
         [
             (
+                r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
+                "<email>",
+            ),
+            (
                 r"(?i)\b(?:github_pat_|ghp_|gho_|ghu_|ghs_|ghr_)[A-Za-z0-9_]{16,}",
                 "<token>",
             ),
@@ -751,6 +755,7 @@ mod tests {
         }
         assert!(out.contains("/home/<user>/proj/a.rs"));
         assert!(out.contains("token=<redacted>"));
+        assert_eq!(redact("by dev@example.co.uk now"), "by <email> now");
         assert_eq!(redact("plain message 42"), "plain message 42");
     }
 
