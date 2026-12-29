@@ -1,6 +1,11 @@
 //! Finite snapshots work through direct HTTP, relay response signing and
 //! WebRTC (both remote transports buffer the complete response body).
-use std::future::Future;
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json, Router,
@@ -21,6 +26,13 @@ use crate::DeploymentImpl;
 /// Repository that receives issues created from app errors.
 const BUG_REPORT_REPO: &str = "o7labs-uy/fluke";
 const MAX_TITLE_CHARS: usize = 100;
+/// Issues closed longer ago than this do not count: the error came back.
+const RECENT_DAYS: i64 = 90;
+/// How long a new error may stay hidden while its issue is searched.
+const LOOKUP_GRACE: Duration = Duration::from_secs(5);
+const LOOKUP_WINDOW: Duration = Duration::from_secs(60);
+/// GitHub allows 30 searches per minute, shared with the rest of the account.
+const MAX_LOOKUPS_PER_WINDOW: usize = 10;
 
 pub fn router() -> Router<DeploymentImpl> {
     Router::new()
@@ -163,9 +175,18 @@ fn gh_failure(stderr: &str) -> ReportFailure {
     ReportFailure::code(code)
 }
 
-/// Run `gh api repos/.../issues` with the JSON payload on stdin; returns stdout.
-/// `pat` is the token configured in Settings -> GitHub, if any.
 async fn run_gh_create(payload: Vec<u8>, pat: Option<String>) -> Result<String, ReportFailure> {
+    let path = format!("repos/{BUG_REPORT_REPO}/issues");
+    run_gh_api(&[&path, "--method", "POST", "--input", "-"], payload, pat).await
+}
+
+/// Run `gh api` with `payload` on stdin; returns stdout.
+/// `pat` is the token configured in Settings -> GitHub, if any.
+async fn run_gh_api(
+    args: &[&str],
+    payload: Vec<u8>,
+    pat: Option<String>,
+) -> Result<String, ReportFailure> {
     use std::process::Stdio;
 
     use tokio::{io::AsyncWriteExt, process::Command};
@@ -174,14 +195,7 @@ async fn run_gh_create(payload: Vec<u8>, pat: Option<String>) -> Result<String, 
         .await
         .ok_or_else(|| ReportFailure::code("gh_missing"))?;
     let mut cmd = Command::new(gh);
-    cmd.args([
-        "api",
-        &format!("repos/{BUG_REPORT_REPO}/issues"),
-        "--method",
-        "POST",
-        "--input",
-        "-",
-    ]);
+    cmd.arg("api").args(args);
     if let Some(pat) = pat.filter(|t| !t.is_empty()) {
         cmd.env("GH_TOKEN", &pat).env("GITHUB_TOKEN", &pat);
     }
@@ -190,9 +204,7 @@ async fn run_gh_create(payload: Vec<u8>, pat: Option<String>) -> Result<String, 
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     cmd.no_window();
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| ReportFailure::code("gh_missing"))?;
+    let mut child = cmd.spawn().map_err(|_| ReportFailure::code("gh_missing"))?;
     let run = async {
         if let Some(mut stdin) = child.stdin.take() {
             stdin
@@ -223,15 +235,179 @@ fn parse_created(stdout: &str) -> Option<ReportedIssue> {
     })
 }
 
+fn search_query(fingerprint: &str) -> String {
+    format!("repo:{BUG_REPORT_REPO} is:issue in:body \"{fingerprint}\"")
+}
+
+/// Issue already reported for `fingerprint`: open, or closed since `cutoff`.
+/// An incomplete answer is an error, never "not reported".
+fn parse_search(
+    stdout: &str,
+    fingerprint: &str,
+    cutoff: chrono::DateTime<chrono::Utc>,
+) -> Result<Option<ReportedIssue>, ReportFailure> {
+    #[derive(Deserialize)]
+    struct Search {
+        total_count: usize,
+        incomplete_results: bool,
+        items: Vec<Item>,
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        number: i64,
+        html_url: String,
+        state: String,
+        body: Option<String>,
+        closed_at: Option<chrono::DateTime<chrono::Utc>>,
+    }
+    let search: Search =
+        serde_json::from_str(stdout).map_err(|_| ReportFailure::code("unexpected"))?;
+    let complete = !search.incomplete_results && search.total_count <= search.items.len();
+    let found = search
+        .items
+        .into_iter()
+        .filter(|item| {
+            item.body.as_deref().is_some_and(|body| {
+                body.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                    .any(|word| word == fingerprint)
+            })
+        })
+        .filter(|item| item.state == "open" || item.closed_at.is_some_and(|at| at >= cutoff))
+        // Prefer the open issue, then the oldest one: duplicates point there.
+        .min_by_key(|item| (item.state != "open", item.number));
+    match found {
+        Some(item) => Ok(Some(ReportedIssue {
+            number: item.number,
+            url: item.html_url,
+        })),
+        None if complete => Ok(None),
+        None => Err(ReportFailure::code("unexpected")),
+    }
+}
+
+/// Search with the same `gh` session that creates the issues, so no GitHub
+/// token has to be shipped inside the app.
+async fn find_existing(
+    fingerprint: String,
+    pat: Option<String>,
+) -> Result<Option<ReportedIssue>, ReportFailure> {
+    let query = format!("q={}", search_query(&fingerprint));
+    let args = [
+        "search/issues",
+        "--method",
+        "GET",
+        "-f",
+        &query,
+        "-F",
+        "per_page=100",
+    ];
+    let stdout = run_gh_api(&args, Vec::new(), pat).await?;
+    let cutoff = chrono::Utc::now() - chrono::Duration::days(RECENT_DAYS);
+    parse_search(&stdout, &fingerprint, cutoff)
+}
+
+/// Background searches: one per error while it stays active, whatever the
+/// result. "Report as bug" searches again, so a failure here never duplicates.
+#[derive(Default)]
+struct Lookups {
+    /// `Some` while the search runs; `None` once it ended or was skipped.
+    entries: BTreeMap<String, Option<Instant>>,
+    window: Option<(Instant, usize)>,
+    backoff: Option<Instant>,
+}
+
+static LOOKUPS: Mutex<Lookups> = Mutex::new(Lookups {
+    entries: BTreeMap::new(),
+    window: None,
+    backoff: None,
+});
+
+impl Lookups {
+    /// Register the errors not seen yet; returns the fingerprints to search.
+    fn start(&mut self, errors: &[AppErrorSummary], now: Instant) -> Vec<String> {
+        // The error store is bounded, so forgetting evicted errors bounds this.
+        self.entries
+            .retain(|fingerprint, _| errors.iter().any(|e| &e.fingerprint == fingerprint));
+        let mut started = Vec::new();
+        for error in errors {
+            if error.issue.is_some() || self.entries.contains_key(&error.fingerprint) {
+                continue;
+            }
+            let (since, used) = self
+                .window
+                .filter(|(since, _)| now.duration_since(*since) < LOOKUP_WINDOW)
+                .unwrap_or((now, 0));
+            let allowed =
+                used < MAX_LOOKUPS_PER_WINDOW && self.backoff.is_none_or(|until| until <= now);
+            if allowed {
+                self.window = Some((since, used + 1));
+                started.push(error.fingerprint.clone());
+            }
+            self.entries
+                .insert(error.fingerprint.clone(), allowed.then_some(now));
+        }
+        started
+    }
+
+    fn finish(&mut self, fingerprint: &str, failed: bool, now: Instant) {
+        if let Some(entry) = self.entries.get_mut(fingerprint) {
+            *entry = None;
+        }
+        if failed {
+            self.backoff = Some(now + LOOKUP_WINDOW);
+        }
+    }
+
+    /// Still being searched, within the time a notice may be held back.
+    fn pending(&self, fingerprint: &str, now: Instant) -> bool {
+        self.entries
+            .get(fingerprint)
+            .copied()
+            .flatten()
+            .is_some_and(|started| now.duration_since(started) < LOOKUP_GRACE)
+    }
+}
+
+/// Active errors, holding back the new ones until their search ends so an
+/// already reported error never asks the user to report it.
+fn errors_with_lookup<F, Fut>(lookups: &'static Mutex<Lookups>, search: F) -> Vec<AppErrorSummary>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Option<ReportedIssue>, ReportFailure>> + Send + 'static,
+{
+    let (_, mut errors) = app_errors::snapshot();
+    let now = Instant::now();
+    let Ok(mut state) = lookups.lock() else {
+        return errors;
+    };
+    for fingerprint in state.start(&errors, now) {
+        let found = search(fingerprint.clone());
+        tokio::spawn(async move {
+            let result = found.await;
+            let failed = result.is_err();
+            if let Ok(Some(issue)) = result {
+                app_errors::set_reported(&fingerprint, issue);
+            }
+            if let Ok(mut state) = lookups.lock() {
+                state.finish(&fingerprint, failed, Instant::now());
+            }
+        });
+    }
+    errors.retain(|e| e.issue.is_some() || !state.pending(&e.fingerprint, now));
+    errors
+}
+
 /// Serializes reports so a double click cannot create two issues.
 static REPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-async fn report_bug_with<F, Fut>(
+async fn report_bug_with<S, F, Fut>(
     fingerprint: &str,
     screen: &str,
+    existing: S,
     create: F,
 ) -> Result<ReportedIssue, (StatusCode, ReportFailure)>
 where
+    S: Future<Output = Result<Option<ReportedIssue>, ReportFailure>>,
     F: FnOnce(Vec<u8>) -> Fut,
     Fut: Future<Output = Result<String, ReportFailure>>,
 {
@@ -239,6 +415,15 @@ where
     let error = app_errors::find(fingerprint)
         .ok_or((StatusCode::NOT_FOUND, ReportFailure::code("gone")))?;
     if let Some(issue) = error.issue {
+        return Ok(issue);
+    }
+    // Another installation may have reported it. If GitHub cannot say, creating
+    // would risk a duplicate: fail, and the user can retry.
+    if let Some(issue) = existing
+        .await
+        .map_err(|failure| (StatusCode::BAD_GATEWAY, failure))?
+    {
+        app_errors::set_reported(fingerprint, issue.clone());
         return Ok(issue);
     }
     let payload = serde_json::to_vec(&serde_json::json!({
@@ -255,10 +440,8 @@ where
     let stdout = create(payload)
         .await
         .map_err(|failure| (StatusCode::BAD_GATEWAY, failure))?;
-    let issue = parse_created(&stdout).ok_or((
-        StatusCode::BAD_GATEWAY,
-        ReportFailure::code("unexpected"),
-    ))?;
+    let issue = parse_created(&stdout)
+        .ok_or((StatusCode::BAD_GATEWAY, ReportFailure::code("unexpected")))?;
     app_errors::set_reported(fingerprint, issue.clone());
     Ok(issue)
 }
@@ -272,7 +455,8 @@ async fn report_bug(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let pat = crate::routes::github::configured_pat(&deployment).await;
-    match report_bug_with(&fingerprint, &request.screen, |payload| {
+    let existing = find_existing(fingerprint.clone(), pat.clone());
+    match report_bug_with(&fingerprint, &request.screen, existing, |payload| {
         run_gh_create(payload, pat)
     })
     .await
@@ -333,10 +517,16 @@ async fn ignore(Path(fingerprint): Path<String>) -> StatusCode {
     }
 }
 
-async fn snapshot() -> Json<serde_json::Value> {
+async fn snapshot(State(deployment): State<DeploymentImpl>) -> Json<serde_json::Value> {
+    let pat = crate::routes::github::configured_pat(&deployment).await;
+    snapshot_body(errors_with_lookup(&LOOKUPS, |fingerprint| {
+        find_existing(fingerprint, pat.clone())
+    }))
+}
+
+fn snapshot_body(errors: Vec<AppErrorSummary>) -> Json<serde_json::Value> {
     static SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let session = SESSION.get_or_init(|| uuid::Uuid::new_v4().to_string());
-    let (_, errors) = app_errors::snapshot();
     // Analysis context stays server-side; the response always ends, allowing
     // relay signing and WebRTC to serialize it before delivering it to the UI.
     Json(serde_json::json!({ "session_id": session, "errors": errors }))
@@ -358,7 +548,7 @@ mod tests {
         for count in 1..=2 {
             // Same complete-body operation required by relay response signing
             // and WebRTC. An infinite SSE would time out instead of delivering.
-            let response = snapshot().await.into_response();
+            let response = snapshot_body(app_errors::snapshot().1).into_response();
             let bytes = tokio::time::timeout(
                 std::time::Duration::from_secs(1),
                 to_bytes(response.into_body(), 1024 * 1024),
@@ -404,7 +594,10 @@ mod tests {
         let title = issue_title(&format!("first line\nsecond {}", "x".repeat(10)));
         assert_eq!(title, "App error: first line");
         let long = issue_title(&"y".repeat(500));
-        assert_eq!(long.chars().count(), "App error: ".len() + MAX_TITLE_CHARS + 1);
+        assert_eq!(
+            long.chars().count(),
+            "App error: ".len() + MAX_TITLE_CHARS + 1
+        );
         assert!(!long.contains('\n'));
     }
 
@@ -427,30 +620,40 @@ mod tests {
         let location = "server report-bug-test.rs:1";
         let fingerprint = app_errors::fingerprint(message, location);
         assert_eq!(
-            report_bug_with(&fingerprint, "/", |_| async { Ok(String::new()) })
-                .await
-                .unwrap_err()
-                .0,
+            report_bug_with(&fingerprint, "/", async { Ok(None) }, |_| async {
+                Ok(String::new())
+            })
+            .await
+            .unwrap_err()
+            .0,
             StatusCode::NOT_FOUND
         );
         app_errors::record(message, location, "backend", ErrorContext::default());
-        let failed = report_bug_with(&fingerprint, "/", |_| async {
+        let failed = report_bug_with(&fingerprint, "/", async { Ok(None) }, |_| async {
             Err(ReportFailure::code("network"))
         })
         .await
         .unwrap_err();
         assert_eq!(failed.0, StatusCode::BAD_GATEWAY);
         assert!(app_errors::find(&fingerprint).unwrap().issue.is_none());
-        let created = report_bug_with(&fingerprint, "/", |payload| async move {
-            let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-            assert_eq!(v["labels"][0], "bug");
-            Ok(r#"{"number":42,"html_url":"https://github.com/o7labs-uy/fluke/issues/42"}"#.into())
-        })
+        let created = report_bug_with(
+            &fingerprint,
+            "/",
+            async { Ok(None) },
+            |payload| async move {
+                let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+                assert_eq!(v["labels"][0], "bug");
+                Ok(
+                    r#"{"number":42,"html_url":"https://github.com/o7labs-uy/fluke/issues/42"}"#
+                        .into(),
+                )
+            },
+        )
         .await
         .unwrap();
         assert_eq!(created.number, 42);
         // A second create call would fail here, so Ok proves it never ran.
-        let again = report_bug_with(&fingerprint, "/", |_| async {
+        let again = report_bug_with(&fingerprint, "/", async { Ok(None) }, |_| async {
             Err(ReportFailure::code("unexpected"))
         })
         .await
@@ -459,15 +662,188 @@ mod tests {
         assert_eq!(app_errors::find(&fingerprint).unwrap().issue, Some(created));
     }
 
+    #[tokio::test]
+    async fn report_links_an_existing_issue_and_never_creates_blindly() {
+        let message = "Report bug already reported test";
+        let location = "server already-reported-test.rs:1";
+        let fingerprint = app_errors::fingerprint(message, location);
+        app_errors::record(message, location, "backend", ErrorContext::default());
+        let must_not_create = |_| async { panic!("must not create an issue") };
+        let unknown = async { Err(ReportFailure::code("rate_limited")) };
+        let failed = report_bug_with(&fingerprint, "/", unknown, must_not_create)
+            .await
+            .unwrap_err();
+        assert_eq!(failed.1.code, "rate_limited");
+        let issue = ReportedIssue {
+            number: 7,
+            url: "https://github.com/o7labs-uy/fluke/issues/7".into(),
+        };
+        let found = issue.clone();
+        let linked = report_bug_with(
+            &fingerprint,
+            "/",
+            async { Ok(Some(found)) },
+            must_not_create,
+        )
+        .await
+        .unwrap();
+        assert_eq!(linked, issue);
+        assert_eq!(app_errors::find(&fingerprint).unwrap().issue, Some(issue));
+    }
+
+    #[tokio::test]
+    async fn new_errors_wait_for_one_search_and_then_carry_the_issue() {
+        let message = "Lookup hold back test";
+        let location = "server lookup-hold-back-test.rs:1";
+        let fingerprint = app_errors::fingerprint(message, location);
+        app_errors::record(message, location, "backend", ErrorContext::default());
+        let lookups: &'static Mutex<Lookups> = Box::leak(Box::default());
+        let searches = std::sync::atomic::AtomicUsize::new(0);
+        let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+        // The store is shared with other tests: only this error matters here.
+        let poll = || {
+            errors_with_lookup(lookups, |fp| {
+                let own = fp == fingerprint;
+                if own {
+                    searches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                let gate = gate.clone();
+                async move {
+                    if !own {
+                        return Ok(None);
+                    }
+                    gate.notified().await;
+                    Ok(Some(ReportedIssue {
+                        number: 9,
+                        url: "https://github.com/o7labs-uy/fluke/issues/9".into(),
+                    }))
+                }
+            })
+            .into_iter()
+            .find(|e| e.fingerprint == fingerprint)
+        };
+        assert!(poll().is_none());
+        assert!(poll().is_none());
+        gate.notify_one();
+        let shown = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(error) = poll() {
+                    return error;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(shown.issue.unwrap().number, 9);
+        assert_eq!(searches.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn lookups_are_bounded_and_a_slow_or_failed_search_still_shows_the_error() {
+        let errors: Vec<_> = (0..MAX_LOOKUPS_PER_WINDOW + 1)
+            .map(|i| AppErrorSummary {
+                fingerprint: format!("fp-{i:012x}"),
+                ..sample("boom")
+            })
+            .collect();
+        let now = Instant::now();
+        let mut lookups = Lookups::default();
+        assert_eq!(lookups.start(&errors, now).len(), MAX_LOOKUPS_PER_WINDOW);
+        let over_budget = &errors[MAX_LOOKUPS_PER_WINDOW].fingerprint;
+        assert!(!lookups.pending(over_budget, now));
+        let first = &errors[0].fingerprint;
+        assert!(lookups.pending(first, now));
+        assert!(!lookups.pending(first, now + LOOKUP_GRACE));
+        lookups.finish(first, true, now);
+        assert!(!lookups.pending(first, now));
+        // Repeats never search again, and a failure pauses new searches.
+        assert!(lookups.start(&errors, now).is_empty());
+        let other = [AppErrorSummary {
+            fingerprint: "fp-ffffffffffff".into(),
+            ..sample("other")
+        }];
+        assert!(lookups.start(&other, now).is_empty());
+        assert_eq!(lookups.entries.len(), 1);
+        let later = [AppErrorSummary {
+            fingerprint: "fp-eeeeeeeeeeee".into(),
+            ..sample("later")
+        }];
+        assert_eq!(lookups.start(&later, now + LOOKUP_WINDOW).len(), 1);
+    }
+
+    #[test]
+    fn search_only_accepts_the_exact_fingerprint_open_or_recently_closed() {
+        let fp = "fp-0123456789ab";
+        assert_eq!(
+            search_query(fp),
+            "repo:o7labs-uy/fluke is:issue in:body \"fp-0123456789ab\""
+        );
+        let cutoff = "2026-07-09T00:00:00Z".parse().unwrap();
+        let item = |number: i64, state: &str, closed: Option<&str>, body: &str| {
+            serde_json::json!({
+                "number": number, "state": state, "closed_at": closed, "body": body,
+                "html_url": format!("https://github.com/o7labs-uy/fluke/issues/{number}"),
+            })
+        };
+        let search = |items: Vec<serde_json::Value>, incomplete: bool, missing: usize| {
+            let raw = serde_json::json!({
+                "total_count": items.len() + missing,
+                "incomplete_results": incomplete,
+                "items": items,
+            });
+            parse_search(&raw.to_string(), fp, cutoff).map(|i| i.map(|i| i.number))
+        };
+        let line = "Fingerprint: fp-0123456789ab\n";
+        let recent = Some("2026-07-10T00:00:00Z");
+        let old = Some("2026-07-08T23:59:59Z");
+        assert_eq!(search(vec![], false, 0), Ok(None));
+        assert_eq!(
+            search(vec![item(1, "open", None, line)], false, 0),
+            Ok(Some(1))
+        );
+        assert_eq!(
+            search(vec![item(1, "closed", recent, line)], false, 0),
+            Ok(Some(1))
+        );
+        assert_eq!(
+            search(vec![item(1, "closed", old, line)], false, 0),
+            Ok(None)
+        );
+        assert_eq!(
+            search(vec![item(1, "open", None, "fp-0123456789abc")], false, 0),
+            Ok(None)
+        );
+        let both = vec![item(1, "closed", recent, line), item(2, "open", None, line)];
+        assert_eq!(search(both, false, 0), Ok(Some(2)));
+        assert!(search(vec![], true, 0).is_err());
+        assert!(search(vec![], false, 1).is_err());
+        assert!(parse_search("not json", fp, cutoff).is_err());
+        // What issue_body writes is what the search looks for.
+        let body = issue_body(&sample("boom"), "/");
+        assert_eq!(
+            search(vec![item(3, "open", None, &body)], false, 0),
+            Ok(Some(3))
+        );
+    }
+
     #[test]
     fn gh_failures_are_readable() {
         assert_eq!(gh_failure("HTTP 403: Forbidden").code, "forbidden");
         assert_eq!(gh_failure("please run: gh auth login").code, "auth");
-        assert_eq!(gh_failure("dial tcp: lookup api.github.com").code, "network");
-        let other = gh_failure("
+        assert_eq!(
+            gh_failure("dial tcp: lookup api.github.com").code,
+            "network"
+        );
+        let other = gh_failure(
+            "
 weird failure
-second");
-        assert_eq!((other.code, other.detail.as_deref()), ("other", Some("weird failure")));
+second",
+        );
+        assert_eq!(
+            (other.code, other.detail.as_deref()),
+            ("other", Some("weird failure"))
+        );
     }
 
     #[tokio::test]
