@@ -1937,7 +1937,7 @@
       "reportBug": "Vérifier et autoriser",
       "authorize": "Autoriser et créer l'issue",
       "cancel": "Annuler",
-      "previewNote": "Voici exactement ce qui sera publié (chemins et secrets masqués) :",
+      "previewNote": "Voici ce qui sera publié (chemins et secrets masqués). Si l'erreur se répète avant la confirmation, le compteur et le journal peuvent varier légèrement :",
       "previewFailed": "Impossible de générer l'aperçu.",
       "reporting": "Signalement…",
       "issue": "Issue #{{number}}",

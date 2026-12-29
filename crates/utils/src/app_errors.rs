@@ -400,15 +400,6 @@ impl Store {
             .map(|entry| entry.error.clone())
     }
 
-    fn find_error(&self, fingerprint: &str) -> Option<AppError> {
-        self.state
-            .load()
-            .active
-            .iter()
-            .find(|entry| entry.error.fingerprint == fingerprint)
-            .map(|entry| entry.error.clone())
-    }
-
     fn set_reported(&self, fingerprint: &str, issue: ReportedIssue) {
         if let Ok(mut reported) = self.reported.lock() {
             reported.insert(fingerprint.to_owned(), issue);
@@ -477,11 +468,6 @@ pub fn ignore(fingerprint: &str) -> bool {
 /// Active error by fingerprint (same shape as a snapshot entry).
 pub fn find(fingerprint: &str) -> Option<AppErrorSummary> {
     store().find(fingerprint)
-}
-
-/// Full error (with log and stack context) by fingerprint. Server-side only.
-pub fn find_error(fingerprint: &str) -> Option<AppError> {
-    store().find_error(fingerprint)
 }
 
 /// Full error (with log and stack context) by fingerprint. Server-side only.

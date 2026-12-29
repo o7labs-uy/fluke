@@ -1925,7 +1925,7 @@
       "reportBug": "檢視並授權",
       "authorize": "授權並建立 Issue",
       "cancel": "取消",
-      "previewNote": "以下即為將發布的內容（路徑與密鑰已遮蔽）：",
+      "previewNote": "以下是將發布的內容（路徑與密鑰已遮蔽）。若確認前錯誤再次發生，次數與日誌可能略有不同：",
       "previewFailed": "無法產生預覽。",
       "reporting": "回報中…",
       "issue": "Issue #{{number}}",

@@ -2222,7 +2222,7 @@
       "reportBug": "Revisar y autorizar",
       "authorize": "Autorizar y crear issue",
       "cancel": "Cancelar",
-      "previewNote": "Esto es exactamente lo que se publicará (rutas y secretos están redactados):",
+      "previewNote": "Esto es lo que se publicará (rutas y secretos están redactados). Si el error se repite antes de confirmar, el contador y las líneas de log pueden variar levemente:",
       "previewFailed": "No se pudo armar la vista previa.",
       "reporting": "Reportando…",
       "issue": "Issue #{{number}}",

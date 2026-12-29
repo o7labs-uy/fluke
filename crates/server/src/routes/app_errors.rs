@@ -109,11 +109,13 @@ fn context_sections(context: &ErrorContext) -> String {
     out
 }
 
-/// Body of the issue. Everything is redacted (home paths, user names, known
-/// tokens) because it is published; the fingerprint line is left intact.
+/// Body of the issue. Everything except the fingerprint line is redacted (home
+/// paths, user names, known tokens) because it is published. The fingerprint is
+/// appended after redaction so the duplicate search always finds it.
 fn issue_body(error: &AppErrorSummary, context: Option<&ErrorContext>, screen: &str) -> String {
     let extra = context.map(context_sections).unwrap_or_default();
-    app_errors::redact(&issue_body_raw(error, &extra, screen))
+    let body = app_errors::redact(&issue_body_raw(error, &extra, screen));
+    format!("{body}Fingerprint: {}\n", error.fingerprint)
 }
 
 fn issue_body_raw(error: &AppErrorSummary, extra: &str, screen: &str) -> String {
@@ -131,8 +133,7 @@ fn issue_body_raw(error: &AppErrorSummary, extra: &str, screen: &str) -> String 
          - Location: `{location}`\n\n\
          {extra}## Environment\n\n\
          - App version: {version}\n\
-         - OS: {os}\n\n\
-         Fingerprint: {fingerprint}\n",
+         - OS: {os}\n\n",
         extra = extra,
         message = fenced(&error.message),
         first = iso(error.first_seen),
@@ -143,7 +144,6 @@ fn issue_body_raw(error: &AppErrorSummary, extra: &str, screen: &str) -> String 
         screen = screen.replace('`', "'"),
         version = utils::version::APP_VERSION,
         os = std::env::consts::OS,
-        fingerprint = error.fingerprint,
     )
 }
 
