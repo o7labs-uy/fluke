@@ -619,6 +619,7 @@
     "no": "No"
   },
   "navbar": {
+    "back": "뒤로",
     "theme": {
       "light": "라이트 테마",
       "dark": "다크 테마",

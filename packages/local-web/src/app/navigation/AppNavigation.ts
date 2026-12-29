@@ -5,6 +5,12 @@ import {
   type AppNavigation,
   type NavigationTransition,
 } from '@/shared/lib/routes/appNavigation';
+import {
+  isPrimaryDestination,
+  isSecondaryDestination,
+} from '@/shared/lib/navigation/destinationKind';
+import { useNavigationStackStore } from '@/shared/stores/useNavigationStackStore';
+import { captureActiveMemento } from '@/shared/hooks/useNavigationMemento';
 
 type LocalRouteId = FileRouteTypes['id'];
 
@@ -201,6 +207,34 @@ function destinationToLocalTarget(
   }
 }
 
+// #852: mantiene la pila de navegación (memento). Primaria vacía la pila;
+// secundaria apila el llamador. `replace` no apila (no hay llamador fantasma).
+function updateNavigationStack(
+  destination: AppDestination,
+  transition?: NavigationTransition
+) {
+  if (typeof window === 'undefined') return;
+  const store = useNavigationStackStore.getState();
+  if (isPrimaryDestination(destination)) {
+    store.clear();
+    return;
+  }
+  if (!isSecondaryDestination(destination) || transition?.replace) return;
+
+  const { pathname, search } = window.location;
+  const current = resolveLocalDestinationFromPath(pathname + search);
+  if (!current || current.kind === 'root' || current.kind.startsWith('onboarding')) {
+    return;
+  }
+  const captured = captureActiveMemento();
+  const hostId = parseLocalHostIdFromPathname(pathname);
+  store.pushCaller({
+    path: pathname + search,
+    ...(captured ? { key: captured.key, memento: captured.memento } : {}),
+    ...(hostId ? { hostId } : {}),
+  });
+}
+
 export function createLocalAppNavigation(): AppNavigation {
   const navigateTo = (
     destination: AppDestination,
@@ -210,6 +244,8 @@ export function createLocalAppNavigation(): AppNavigation {
       typeof window === 'undefined'
         ? null
         : parseLocalHostIdFromPathname(window.location.pathname);
+
+    updateNavigationStack(destination, transition);
 
     void router.navigate({
       ...destinationToLocalTarget(destination, { currentHostId }),

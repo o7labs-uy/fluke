@@ -619,6 +619,7 @@
     "no": "No"
   },
   "navbar": {
+    "back": "返回",
     "theme": {
       "light": "浅色主题",
       "dark": "深色主题",

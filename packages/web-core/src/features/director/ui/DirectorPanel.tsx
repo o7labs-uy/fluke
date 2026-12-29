@@ -1,3 +1,4 @@
+import { useNavigationBack } from '@/shared/hooks/useNavigationBack';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -79,6 +80,7 @@ export function FlukeHeader({
   const setView = useDirectorStore((s) => s.setView);
   const setPinned = useDirectorStore((s) => s.setPinned);
   const appNavigation = useAppNavigation();
+  const { goBack } = useNavigationBack();
   const statusLine = useStatusLine();
   const page = mode === 'page';
   const title =
@@ -89,8 +91,7 @@ export function FlukeHeader({
   const leavePage = (pinned: boolean) => {
     keepViewOnLeave = true;
     useDirectorStore.setState({ view: 'panel', pinned });
-    if (window.history.length > 1) window.history.back();
-    else appNavigation.goToWorkspaces();
+    goBack(() => appNavigation.goToWorkspaces());
   };
 
   return (
