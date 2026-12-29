@@ -503,7 +503,13 @@
           "helper": "Un nom convivial pour ce dépôt."
         },
         "path": {
-          "label": "Chemin du dépôt"
+          "label": "Chemin du dépôt",
+          "missingBadge": "dossier introuvable",
+          "missing": "Ce dossier n'existe plus. Si vous avez déplacé le dépôt, choisissez son nouvel emplacement : ses missions et son historique sont conservés.",
+          "relocate": "Choisir un nouveau dossier",
+          "dialogTitle": "Sélectionner le nouveau dossier",
+          "dialogDescription": "Choisissez le dossier où se trouve maintenant ce dépôt git.",
+          "error": "Échec du changement de dossier du dépôt"
         },
         "defaultWorkingDir": {
           "label": "Répertoire de travail par défaut",

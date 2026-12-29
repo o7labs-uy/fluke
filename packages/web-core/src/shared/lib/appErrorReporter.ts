@@ -16,6 +16,8 @@ export async function reportAppError(
   details: ErrorDetails = {}
 ) {
   try {
+    // A cancelled request is how navigation ends pending work, not a failure.
+    if (error instanceof Error && error.name === 'AbortError') return;
     const message = (
       error instanceof Error ? error.message : String(error)
     ).trim();

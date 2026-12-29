@@ -11,6 +11,8 @@ type AppErrorsState = Pick<
   | 'errorSession'
   | 'setAppErrors'
   | 'ignoreAppError'
+  | 'bugReports'
+  | 'setBugReport'
 >;
 
 // Local UI notices survive remote navigation and the crash fallback mounting.
@@ -18,11 +20,15 @@ export const useLocalAppErrorsStore = create<AppErrorsState>((set) => ({
   appErrors: [],
   ignoredErrors: [],
   errorSession: null,
+  bugReports: {},
+  setBugReport: (fingerprint, state) =>
+    set((s) => ({ bugReports: { ...s.bugReports, [fingerprint]: state } })),
   setAppErrors: (errorSession, appErrors) =>
     set((s) => ({
       errorSession,
       appErrors,
       ignoredErrors: s.errorSession === errorSession ? s.ignoredErrors : [],
+      bugReports: s.errorSession === errorSession ? s.bugReports : {},
     })),
   ignoreAppError: (fingerprint) =>
     set((s) => ({
@@ -30,17 +36,24 @@ export const useLocalAppErrorsStore = create<AppErrorsState>((set) => ({
     })),
 }));
 
+/** 'local' is this installation (UI errors); 'current' is the selected host. */
+export type AppErrorScope = 'current' | 'local';
+
+export const appErrorsStore = (scope: AppErrorScope) =>
+  scope === 'local' ? useLocalAppErrorsStore : useDirectorStore;
+
 /** Poll finite snapshots: relay signing and WebRTC buffer whole responses,
  * so an infinite SSE body would never reach their receiver. */
-export function useAppErrorsLive(scope: 'current' | 'local' = 'current') {
+export function useAppErrorsLive(scope: AppErrorScope = 'current') {
   const selectedHostId = useHostId();
   const hostId = scope === 'local' ? null : selectedHostId;
-  const store = scope === 'local' ? useLocalAppErrorsStore : useDirectorStore;
+  const store = appErrorsStore(scope);
   useEffect(() => {
     if (scope === 'current')
       store.setState({
         appErrors: [],
         ignoredErrors: [],
+        bugReports: {},
         errorSession: null,
       });
     // Local snapshots have their own subscription, even with a remote host.
@@ -76,7 +89,7 @@ export function useAppErrorsLive(scope: 'current' | 'local' = 'current') {
 export async function loadAppErrorsSnapshot(
   hostId: string | null,
   signal: AbortSignal,
-  scope: 'current' | 'local' = 'current'
+  scope: AppErrorScope = 'current'
 ) {
   const request = new AbortController();
   const abort = () => request.abort();
@@ -105,12 +118,15 @@ export async function loadAppErrorsSnapshot(
           /^fp-[0-9a-f]{12}$/.test(error.fingerprint) &&
           typeof error.message === 'string' &&
           Number.isSafeInteger(error.count) &&
-          error.count > 0
+          error.count > 0 &&
+          (error.issue === undefined ||
+            (Number.isSafeInteger(error.issue?.number) &&
+              typeof error.issue?.url === 'string'))
       )
     )
       throw new Error('Invalid error snapshot');
     if (!request.signal.aborted)
-      (scope === 'local' ? useLocalAppErrorsStore : useDirectorStore)
+      appErrorsStore(scope)
         .getState()
         .setAppErrors(snapshot.session_id, snapshot.errors.slice(0, 50));
   } finally {
@@ -134,11 +150,62 @@ async function sendIgnore(
   }
 }
 
+/** Create a GitHub issue for the error. The backend is idempotent per
+ * fingerprint, so a double click or retry returns the same issue. The notice
+ * stays visible whatever happens; failures only set the card's state. */
+export async function reportAppErrorAsBug(
+  fingerprint: string,
+  scope: AppErrorScope = 'current'
+) {
+  const { bugReports, setBugReport } = appErrorsStore(scope).getState();
+  if (bugReports[fingerprint]?.status === 'sending') return;
+  setBugReport(fingerprint, { status: 'sending' });
+  try {
+    const response = await makeLocalApiRequest(
+      `/api/app-errors/${encodeURIComponent(fingerprint)}/report-bug`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          screen: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+        }),
+        hostScope: 'explicit',
+        hostId: scope === 'local' ? null : getCurrentHostId(),
+      }
+    );
+    const body = (await response.json().catch(() => null)) as {
+      number?: number;
+      url?: string;
+      code?: string;
+      detail?: string;
+    } | null;
+    if (response.ok && body && Number.isSafeInteger(body.number) && body.url) {
+      setBugReport(fingerprint, {
+        status: 'created',
+        number: body.number as number,
+        url: body.url,
+      });
+    } else {
+      setBugReport(fingerprint, {
+        status: 'failed',
+        code: body?.code ?? 'unknown',
+        detail: body?.detail ?? null,
+      });
+    }
+  } catch {
+    setBugReport(fingerprint, {
+      status: 'failed',
+      code: 'unknown',
+      detail: null,
+    });
+  }
+}
+
 export function ignoreAppError(
   fingerprint: string,
-  scope: 'current' | 'local' = 'current'
+  scope: AppErrorScope = 'current'
 ) {
-  const store = scope === 'local' ? useLocalAppErrorsStore : useDirectorStore;
+  const store = appErrorsStore(scope);
   store.getState().ignoreAppError(fingerprint);
   void sendIgnore(fingerprint, scope === 'local' ? null : getCurrentHostId());
 }

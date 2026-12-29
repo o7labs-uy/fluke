@@ -62,7 +62,7 @@ function DirectorViews() {
   useFlukeEventsLive();
   const view = useDirectorStore((s) => s.view);
   const pinned = useDirectorStore((s) => s.pinned);
-  const context = useDirectorUiContext();
+  const { context } = useDirectorUiContext();
   const { summary } = useFocusedMission();
   useSyncUiContext(summary?.mission.id ?? null, context);
 
@@ -158,7 +158,7 @@ export function FlukePage() {
   const { t } = useTranslation('common');
   const { summary, isLoading } = useFocusedMission();
   const missionId = summary?.mission.id ?? null;
-  const context = useDirectorUiContext();
+  const { label: context } = useDirectorUiContext();
   const { data: detail } = useMission(missionId);
   const { defaultLayout, onLayoutChange } = useDefaultLayout({
     storage: localStorage,
@@ -215,7 +215,10 @@ export function FlukePage() {
             <div className="grid gap-3 p-base">
               <MissionStepper detail={detail} />
               <ProposalPanel detail={detail} />
-              <BriefView detail={detail} />
+              <BriefView
+                detail={detail}
+                agentRunning={summary?.agent_running ?? false}
+              />
             </div>
           ) : (
             <p className="p-base text-xs text-low">

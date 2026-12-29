@@ -38,6 +38,7 @@ describe('app error reporter', () => {
       'Script error.',
       'ResizeObserver loop completed with undelivered notifications.',
       'ResizeObserver loop limit exceeded',
+      Object.assign(new Error('Aborted'), { name: 'AbortError' }),
     ]) {
       await reportAppError(error);
     }

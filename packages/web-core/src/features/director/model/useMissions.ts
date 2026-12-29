@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import { sendWithPending } from '@/features/workspace-chat/model/store/usePendingMessagesStore';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,6 +9,7 @@ import {
   type UpdateMissionRequest,
 } from 'shared/types';
 import { missionsApi, repoApi, sessionsApi } from '@/shared/lib/api';
+import { setUiContext } from '@/shared/lib/uiContext';
 import { useRepos } from '@/shared/hooks/useRepos';
 import { useCurrentAppDestination } from '@/shared/hooks/useCurrentAppDestination';
 import { useSelectedRepoStore } from '@/shared/stores/useSelectedRepoStore';
@@ -169,14 +171,16 @@ export function useSendToDirector(mission: MissionDetail['mission'] | null) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (prompt: string) =>
-      sessionsApi.followUp(mission!.session_id, {
-        prompt,
-        // The server fixes the Director's executor and model.
-        executor_config: { executor: BaseCodingAgent.CLAUDE_CODE },
-        retry_process_id: null,
-        force_when_dirty: null,
-        perform_git_reset: null,
-      }),
+      sendWithPending(mission!.session_id, prompt, () =>
+        sessionsApi.followUp(mission!.session_id, {
+          prompt,
+          // The server fixes the Director's executor and model.
+          executor_config: { executor: BaseCodingAgent.CLAUDE_CODE },
+          retry_process_id: null,
+          force_when_dirty: null,
+          perform_git_reset: null,
+        })
+      ),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: missionKeys.all }),
   });
@@ -211,13 +215,15 @@ export function useTalkToFluke() {
       const sessionId =
         own?.session_id ??
         (await createMission.mutateAsync(repoId)).mission.session_id;
-      await sessionsApi.followUp(sessionId, {
-        prompt,
-        executor_config: { executor: BaseCodingAgent.CLAUDE_CODE },
-        retry_process_id: null,
-        force_when_dirty: null,
-        perform_git_reset: null,
-      });
+      await sendWithPending(sessionId, prompt, () =>
+        sessionsApi.followUp(sessionId, {
+          prompt,
+          executor_config: { executor: BaseCodingAgent.CLAUDE_CODE },
+          retry_process_id: null,
+          force_when_dirty: null,
+          perform_git_reset: null,
+        })
+      );
     },
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: missionKeys.all }),
@@ -273,8 +279,12 @@ const SECTION_KEYS: Record<string, string> = {
   'source-control': 'appBar.sourceControl',
 };
 
-/** "TallerMecanico › Kanban": where the user is in the app. */
-export function useDirectorUiContext(): string {
+/**
+ * Where the user is in the app: `label` for the UI ("TallerMecanico ›
+ * Kanban") and `context` for Fluke, with the repo spelled out so it can't be
+ * taken for a screen name.
+ */
+export function useDirectorUiContext(): { label: string; context: string } {
   const { t } = useTranslation('common');
   const destination = useCurrentAppDestination();
   const { repos } = useRepos();
@@ -285,18 +295,35 @@ export function useDirectorUiContext(): string {
     const section = SECTION_KEYS[kind]
       ? t(SECTION_KEYS[kind], { defaultValue: kind })
       : kind;
-    const parts = [repo?.display_name || repo?.name, section].filter(Boolean);
-    if (destination && 'workspaceId' in destination) {
-      parts.push(`workspace ${destination.workspaceId}`);
-    }
-    return parts.join(' › ');
+    const workspace =
+      destination && 'workspaceId' in destination
+        ? `workspace ${destination.workspaceId}`
+        : '';
+    const repoName = repo?.display_name || repo?.name;
+    return {
+      label: [repoName, section, workspace].filter(Boolean).join(' › '),
+      // Until the repos load there is nothing reliable to tell.
+      context: repo
+        ? [
+            `Selected repo: ${repoName} (id ${repo.id})`,
+            `Screen: ${[section, workspace].filter(Boolean).join(', ')}`,
+          ].join('\n')
+        : '',
+    };
   }, [t, destination, repo]);
 }
 
-/** Keeps the active mission's `ui_context` in sync with where the user is. */
+/**
+ * Keeps `ui_context` in sync with where the user is: at once for the next
+ * message, and stored in the active mission for turns that start without one
+ * (queued messages, app events).
+ */
 export function useSyncUiContext(missionId: string | null, context: string) {
   const update = useUpdateMission(missionId ?? '');
   const { mutate } = update;
+  useEffect(() => {
+    if (context) setUiContext(context);
+  }, [context]);
   useEffect(() => {
     if (!missionId || !context) return;
     const timer = setTimeout(() => mutate({ ui_context: context }), 500);

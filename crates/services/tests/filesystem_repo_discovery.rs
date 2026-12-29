@@ -21,6 +21,21 @@ mod filesystem_tests {
         fs::create_dir_all(&git_dir).unwrap();
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn test_list_directory_root_lists_drives() {
+        let service = FilesystemService::new();
+        let system_drive = std::env::var("SystemDrive").unwrap();
+        let drive_root = format!("{system_drive}\\");
+
+        let drives = service.list_directory(Some("/".into())).await.unwrap();
+        assert_eq!(drives.current_path, "");
+        assert!(drives.entries.iter().any(|e| e.name == drive_root));
+
+        let root = service.list_directory(Some(system_drive)).await.unwrap();
+        assert_eq!(root.current_path, drive_root);
+    }
+
     #[tokio::test]
     async fn test_list_git_repos_discovers_repos() {
         let temp_dir = TempDir::new().unwrap();

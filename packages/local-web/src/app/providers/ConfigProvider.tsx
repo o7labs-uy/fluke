@@ -22,6 +22,7 @@ export function UserSystemProvider({ children }: UserSystemProviderProps) {
     queryKey: ['user-system', 'local'],
     load: loadConfig,
     save: saveConfig,
+    waitForServer: true,
   });
 
   // Set runtime remote API base URL for self-hosting support.

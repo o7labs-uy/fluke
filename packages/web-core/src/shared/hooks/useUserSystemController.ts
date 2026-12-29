@@ -15,6 +15,8 @@ interface UseUserSystemControllerOptions {
   load: () => Promise<UserSystemInfo>;
   save: (config: Config) => Promise<Config>;
   loading?: boolean;
+  /** Keep asking until the server answers (it may still be starting up). */
+  waitForServer?: boolean;
 }
 
 export function useUserSystemController({
@@ -23,6 +25,7 @@ export function useUserSystemController({
   load,
   save,
   loading: loadingOverride,
+  waitForServer = false,
 }: UseUserSystemControllerOptions): {
   value: UserSystemContextType;
   userSystemInfo: UserSystemInfo | undefined;
@@ -35,6 +38,7 @@ export function useUserSystemController({
     queryFn: load,
     enabled,
     staleTime: 5 * 60 * 1000,
+    ...(waitForServer && { retry: true, retryDelay: 1500 }),
   });
 
   const config = userSystemInfo?.config || null;

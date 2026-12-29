@@ -25,6 +25,10 @@ pub enum RepoError {
     PathNotDirectory(PathBuf),
     #[error("Path is not a git repository: {0}")]
     NotGitRepository(PathBuf),
+    #[error("The repository folder still exists: {0}")]
+    FolderStillExists(PathBuf),
+    #[error("Folder already registered as '{name}': {path}")]
+    PathAlreadyRegistered { path: PathBuf, name: String },
     #[error("Repository not found")]
     NotFound,
     #[error("Directory already exists: {0}")]
@@ -225,6 +229,47 @@ impl RepoService {
         }
 
         Ok(repo)
+    }
+
+    /// Point a registered repo whose folder was moved at its new location. The
+    /// repo keeps its id, so missions, workspaces and history stay with it.
+    pub async fn relocate(
+        &self,
+        pool: &SqlitePool,
+        git: &GitService,
+        repo_id: Uuid,
+        path: &str,
+    ) -> Result<RepoModel> {
+        let repo = self.get_by_id(pool, repo_id).await?;
+        // Changing the path of a healthy repo would orphan its worktrees.
+        if repo.path.exists() {
+            return Err(RepoError::FolderStillExists(repo.path));
+        }
+        let new_path = self.normalize_path(path)?;
+        self.validate_git_repo_path(&new_path)?;
+
+        // Compare real paths: Windows folders differ only in case or slashes.
+        let real = std::fs::canonicalize(&new_path)?;
+        let taken = |name: String| RepoError::PathAlreadyRegistered {
+            path: new_path.clone(),
+            name,
+        };
+        if utils::assets::is_fluke_home(&new_path) {
+            return Err(taken("Fluke".to_string()));
+        }
+        for other in RepoModel::list_all(pool).await? {
+            if std::fs::canonicalize(&other.path).is_ok_and(|p| p == real) {
+                return Err(taken(other.display_name));
+            }
+        }
+
+        // Before anything can recreate them: moved worktrees may hold
+        // uncommitted work. A no-op when the new folder is a fresh clone.
+        if let Err(e) = git.repair_worktrees(&new_path) {
+            tracing::warn!("could not repair worktrees of {}: {e}", new_path.display());
+        }
+        RepoModel::set_path(pool, repo_id, &new_path).await?;
+        self.get_by_id(pool, repo_id).await
     }
 
     pub async fn find_by_id(&self, pool: &SqlitePool, repo_id: Uuid) -> Result<Option<RepoModel>> {
@@ -460,5 +505,81 @@ impl RepoService {
 
         all_results.truncate(10);
         Ok(all_results)
+    }
+}
+
+#[cfg(test)]
+mod relocate_tests {
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    use super::*;
+
+    async fn test_pool() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../db/migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn moved_repo_keeps_its_id_and_uncommitted_worktree_changes() {
+        let pool = test_pool().await;
+        let (git, service) = (GitService::new(), RepoService::new());
+        let td = tempfile::tempdir().unwrap();
+        let (old, new) = (td.path().join("old"), td.path().join("new"));
+        git.initialize_repo_with_main_branch(&old).unwrap();
+        let repo = service
+            .register(&pool, &git, old.to_str().unwrap(), None)
+            .await
+            .unwrap();
+        let worktree = td.path().join("wt");
+        git.create_branch(&old, "work", "main").unwrap();
+        git.add_worktree(&old, &worktree, "work", false).unwrap();
+        std::fs::write(worktree.join("wip.txt"), "wip").unwrap();
+        let relocate = |path: PathBuf| {
+            let (pool, git, service) = (pool.clone(), git.clone(), service.clone());
+            async move {
+                service
+                    .relocate(&pool, &git, repo.id, path.to_str().unwrap())
+                    .await
+            }
+        };
+
+        // The folder is still there: nothing to fix.
+        assert!(matches!(
+            relocate(new.clone()).await,
+            Err(RepoError::FolderStillExists(_))
+        ));
+
+        std::fs::rename(&old, &new).unwrap();
+        assert!(git.is_worktree_clean(&worktree).is_err());
+        assert!(matches!(
+            relocate(td.path().join("nope")).await,
+            Err(RepoError::PathNotFound(_))
+        ));
+        assert!(matches!(
+            relocate(td.path().to_path_buf()).await,
+            Err(RepoError::NotGitRepository(_))
+        ));
+        let other = td.path().join("other");
+        git.initialize_repo_with_main_branch(&other).unwrap();
+        service
+            .register(&pool, &git, other.to_str().unwrap(), None)
+            .await
+            .unwrap();
+        assert!(matches!(
+            relocate(other).await,
+            Err(RepoError::PathAlreadyRegistered { .. })
+        ));
+
+        let moved = relocate(new.clone()).await.unwrap();
+        assert_eq!((moved.id, moved.path), (repo.id, new));
+        assert_eq!(moved.name, repo.name);
+        // The worktree answers to git again, with its pending work.
+        assert!(git.is_worktree_clean(&worktree).is_ok());
+        assert!(worktree.join("wip.txt").exists());
     }
 }
