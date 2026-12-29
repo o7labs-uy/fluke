@@ -811,6 +811,7 @@
     },
     "archiveAction": "封存",
     "taskStatus": {
+      "approved": "已核准",
       "queued": "排隊中",
       "in_progress": "進行中",
       "in_review": "審查中",
@@ -822,6 +823,7 @@
       "viewInSprint": "在 Sprint 中檢視"
     },
     "table": {
+      "blocked": "已阻塞",
       "issue": "Issue",
       "title": "標題",
       "state": "狀態",

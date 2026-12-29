@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import type { RepoOverview } from 'shared/types';
+import type { RepoOverview, RunningTask } from 'shared/types';
 import { cn } from '@/shared/lib/utils';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import type { DashboardData } from '@/features/dashboard/model/useDashboardData';
@@ -14,6 +14,7 @@ import {
 } from '@/features/dashboard/model/dashboardMetrics';
 import { useAttentionItems } from './AttentionPanel';
 import { CELL_CLASS, repoState } from './ReposPanel';
+import { JumpMenu, type JumpTarget } from './parts/JumpMenu';
 import { SectionTitle } from './parts/primitives';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -54,7 +55,7 @@ export function DashboardNew({
         <SectionTitle>{t('dashboard.v2.projects')}</SectionTitle>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {repos.map((repo) => (
-            <ProjectCard key={repo.repo_id} repo={repo} />
+            <ProjectCard key={repo.repo_id} repo={repo} data={data} />
           ))}
         </div>
       </section>
@@ -102,17 +103,27 @@ function NeedsYou({ data }: { data: DashboardData }) {
           key={kind}
           dot={CHIP_DOT[kind]}
           label={t(`dashboard.v2.kind.${kind}`, { count: group.length })}
-          onClick={group[0].onAction}
+          targets={group.map((item) => ({
+            key: item.key,
+            label: [item.ref, item.text].filter(Boolean).join(' '),
+            onSelect: item.onAction,
+          }))}
         />
       ))}
       {merge.length > 0 && (
         <Chip
           dot={CHIP_DOT.merge}
           label={t('dashboard.v2.kind.merge', { count: merge.length })}
-          onClick={() => {
-            const ws = merge[0].merge_gate?.workspace_id;
-            if (ws) nav.goToWorkspace(ws);
-          }}
+          targets={merge.map((ticket) => ({
+            key: ticket.key,
+            label: ticket.title,
+            onSelect: () => {
+              const ws = ticket.merge_gate?.workspace_id;
+              if (ws) nav.goToWorkspace(ws);
+              else if (ticket.issue_number != null && !ticket.is_pr)
+                nav.goToIssue(ticket.issue_number, ticket.repo_id);
+            },
+          }))}
         />
       )}
     </div>
@@ -122,23 +133,22 @@ function NeedsYou({ data }: { data: DashboardData }) {
 function Chip({
   dot,
   label,
-  onClick,
+  targets,
 }: {
   dot?: string;
   label: string;
-  onClick: () => void;
+  targets: JumpTarget[];
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <JumpMenu
+      targets={targets}
       className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-normal hover:bg-secondary/60"
     >
       <span
         className={cn('h-1.5 w-1.5 rounded-full', dot ?? 'bg-md-outline')}
       />
       {label}
-    </button>
+    </JumpMenu>
   );
 }
 
@@ -280,7 +290,13 @@ function Ring({ pct, tone }: { pct: number; tone: string }) {
   );
 }
 
-function ProjectCard({ repo }: { repo: RepoOverview }) {
+function ProjectCard({
+  repo,
+  data,
+}: {
+  repo: RepoOverview;
+  data: DashboardData;
+}) {
   const { t } = useTranslation('common');
   const nav = useAppNavigation();
   const ms = repo.milestone;
@@ -297,16 +313,69 @@ function ProjectCard({ repo }: { repo: RepoOverview }) {
       )
     : 0;
   const cells = ms?.waves[waveIdx]?.cells ?? [];
+
+  const { running, blockers } = data.overview!;
+  const tasks = running.filter((r) => r.repo_id === repo.repo_id);
+  const taskTarget = (r: RunningTask): JumpTarget => ({
+    key: r.task_id,
+    label: `${r.issue_number != null ? `#${r.issue_number} ` : ''}${r.title}`,
+    onSelect: () => {
+      if (r.issue_number != null) nav.goToIssue(r.issue_number, r.repo_id);
+      else if (r.workspace_id) nav.goToWorkspace(r.workspace_id);
+    },
+  });
+  // An agent waiting for an answer is not working: it takes no slot.
+  const waiting = tasks.filter((r) => r.status === 'waiting_user');
+  const working = tasks.filter((r) => r.status !== 'waiting_user');
+  const counts: { key: string; tone: string; targets: JumpTarget[] }[] = [
+    {
+      key: 'working',
+      tone: 'text-brand-on-surface',
+      targets: working.map(taskTarget),
+    },
+    { key: 'waiting', tone: 'text-warning', targets: waiting.map(taskTarget) },
+    {
+      key: 'openPrs',
+      tone: 'text-warning',
+      targets: repo.open_prs.map((pr) => ({
+        key: String(pr.pr_number),
+        label: `PR #${pr.pr_number}${pr.title ? ` · ${pr.title}` : ''}`,
+        onSelect: () => {
+          if (pr.issue_number != null)
+            nav.goToIssue(pr.issue_number, repo.repo_id);
+          else if (pr.workspace_id) nav.goToWorkspace(pr.workspace_id);
+          else nav.goToIssues(repo.repo_id);
+        },
+      })),
+    },
+    {
+      key: 'blocked',
+      tone: 'text-error',
+      targets: blockers
+        .filter((b) => b.repo_id === repo.repo_id)
+        .map((b) => ({
+          key: String(b.issue_number),
+          label: `#${b.issue_number} ${b.issue_title}`,
+          onSelect: () => nav.goToIssue(b.issue_number, b.repo_id),
+        })),
+    },
+  ];
+
   return (
-    <button
-      type="button"
-      onClick={() => nav.goToIssues(repo.repo_id)}
+    <div
       className={cn(
-        'flex flex-col gap-3 rounded-lg border bg-card p-4 text-left transition-colors hover:bg-secondary/40',
+        'relative flex flex-col gap-3 rounded-lg border bg-card p-4 text-left transition-colors hover:bg-secondary/40',
         state === 'running' ? 'border-brand/60' : 'border-border',
         idle && 'opacity-60'
       )}
     >
+      {/* Covers the card; the counts sit above it with their own target. */}
+      <button
+        type="button"
+        aria-label={repo.name}
+        onClick={() => nav.goToIssues(repo.repo_id)}
+        className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand"
+      />
       <div className="flex items-center gap-3">
         <Ring
           pct={pct}
@@ -342,26 +411,26 @@ function ProjectCard({ repo }: { repo: RepoOverview }) {
         </div>
       </div>
       <div className="flex items-center justify-between text-xs text-low">
-        <span className="flex gap-3">
-          {repo.running > 0 && (
-            <span className="text-brand-on-surface">
-              {t('dashboard.v2.working', { count: repo.running })}
-            </span>
-          )}
-          {repo.open_prs > 0 && (
-            <span className="text-warning">
-              {t('dashboard.v2.openPrs', { count: repo.open_prs })}
-            </span>
-          )}
-          {repo.blocked > 0 && (
-            <span className="text-error">
-              {t('dashboard.v2.blocked', { count: repo.blocked })}
-            </span>
+        <span className="flex flex-wrap gap-x-3 gap-y-1">
+          {counts.map(
+            ({ key, tone, targets }) =>
+              targets.length > 0 && (
+                <JumpMenu
+                  key={key}
+                  targets={targets}
+                  className={cn(
+                    'relative rounded-sm underline-offset-2 hover:underline',
+                    tone
+                  )}
+                >
+                  {t(`dashboard.v2.${key}`, { count: targets.length })}
+                </JumpMenu>
+              )
           )}
         </span>
         <span className="font-mono">{usd0.format(repo.cost_30d)}</span>
       </div>
-    </button>
+    </div>
   );
 }
 
@@ -410,8 +479,8 @@ function Pulse({ repos }: { repos: RepoOverview[] }) {
             <span className="text-right text-xs">
               {repo.running > 0 ? (
                 <span className="text-brand-on-surface">● {repo.running}</span>
-              ) : repo.open_prs > 0 ? (
-                <span className="text-warning">{repo.open_prs} PR</span>
+              ) : repo.open_prs.length > 0 ? (
+                <span className="text-warning">{repo.open_prs.length} PR</span>
               ) : (
                 <span className="text-low">—</span>
               )}

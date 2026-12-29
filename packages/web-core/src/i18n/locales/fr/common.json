@@ -813,6 +813,7 @@
     },
     "archiveAction": "Archiver",
     "taskStatus": {
+      "approved": "Approuvé",
       "queued": "En attente",
       "in_progress": "En cours",
       "in_review": "En revue",
@@ -824,6 +825,7 @@
       "viewInSprint": "Voir dans Sprint"
     },
     "table": {
+      "blocked": "Bloqué",
       "issue": "Issue",
       "title": "Titre",
       "state": "État",

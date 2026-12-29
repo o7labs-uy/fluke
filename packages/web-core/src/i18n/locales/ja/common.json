@@ -811,6 +811,7 @@
     },
     "archiveAction": "アーカイブ",
     "taskStatus": {
+      "approved": "承認済み",
       "queued": "待機中",
       "in_progress": "進行中",
       "in_review": "レビュー中",
@@ -822,6 +823,7 @@
       "viewInSprint": "スプリントで表示"
     },
     "table": {
+      "blocked": "ブロック中",
       "issue": "Issue",
       "title": "タイトル",
       "state": "状態",

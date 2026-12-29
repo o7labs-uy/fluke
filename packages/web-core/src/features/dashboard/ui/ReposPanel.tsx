@@ -159,7 +159,10 @@ function RepoCard({ repo }: { repo: RepoOverview }) {
           label={t('dashboard.repos.blocked')}
           className={repo.blocked > 0 ? 'text-warning' : undefined}
         />
-        <Stat value={repo.open_prs} label={t('dashboard.repos.openPrs')} />
+        <Stat
+          value={repo.open_prs.length}
+          label={t('dashboard.repos.openPrs')}
+        />
         <Stat
           value={usdFormatter.format(ms?.cost_usd ?? 0)}
           label={t('dashboard.repos.milestoneCost')}

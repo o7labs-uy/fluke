@@ -8,6 +8,7 @@ import {
   UserCog,
   UserPlus,
 } from 'lucide-react';
+import type { IssueBlocker } from 'shared/types';
 import { Tooltip } from '@vibe/ui/components/Tooltip';
 import { cn } from '@/shared/lib/utils';
 import type { RepoIssue } from '@/features/issues/types';
@@ -50,6 +51,7 @@ interface IssueTableRowProps {
   issue: RepoIssue;
   repoId: string | undefined;
   linkedTask?: WorkerTask;
+  blocker?: IssueBlocker;
   workerName?: string;
   branch?: string;
   isSelected?: boolean;
@@ -61,6 +63,7 @@ export function IssueTableRow({
   issue,
   repoId,
   linkedTask,
+  blocker,
   workerName,
   branch,
   isSelected,
@@ -141,17 +144,27 @@ export function IssueTableRow({
           <span className="truncate text-sm text-high" title={issue.title}>
             {issue.title}
           </span>
-          {issue.labels.map((label) => (
-            <IssueLabelChip
-              key={label.name}
-              label={label}
-              className="shrink-0"
-            />
-          ))}
+          {/* The title wins the space: labels shrink first, and the ones that
+              do not fit wrap out of the one-line box. */}
+          <div className="flex h-[18px] min-w-0 shrink-[9999] flex-wrap gap-2 overflow-hidden">
+            {issue.labels.map((label) => (
+              <IssueLabelChip key={label.name} label={label} />
+            ))}
+          </div>
         </div>
       </td>
       <td className="whitespace-nowrap px-3">
-        {statusKey ? (
+        {blocker ? (
+          <span
+            title={
+              blocker.message ||
+              t(`issues.plan.stuck.kinds.${blocker.kind}.title`)
+            }
+            className="inline-flex items-center rounded-full bg-error/10 px-2 py-px text-xs lowercase text-error"
+          >
+            {t('issues.table.blocked')}
+          </span>
+        ) : statusKey ? (
           <span
             className={cn(
               'inline-flex items-center rounded-full px-2 py-px text-xs lowercase',

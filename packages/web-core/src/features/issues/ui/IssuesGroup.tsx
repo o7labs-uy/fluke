@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import type { IssueBlocker } from 'shared/types';
 import { cn } from '@/shared/lib/utils';
 import type { RepoIssue } from '@/features/issues/types';
 import type { WorkerTask } from '@/features/sprint/types';
@@ -24,6 +25,8 @@ interface IssuesGroupProps {
   taskByIssueNumber: Map<number, WorkerTask>;
   workerNameById: Map<string, string>;
   branchByWorkspaceId: Map<string, string>;
+  /** Issues that need a person right now, by number. */
+  blockers: Map<number, IssueBlocker>;
   selectedIssueId?: string;
   onSelectIssue?: (issue: RepoIssue) => void;
   onArchive?: (issueNumber: number) => Promise<void>;
@@ -40,6 +43,7 @@ export function IssuesGroup({
   taskByIssueNumber,
   workerNameById,
   branchByWorkspaceId,
+  blockers,
   selectedIssueId,
   onSelectIssue,
   onArchive,
@@ -70,8 +74,8 @@ export function IssuesGroup({
           </p>
         )}
       </header>
-      <div className="overflow-hidden rounded-lg border border-border bg-primary">
-        <table className="w-full table-fixed border-collapse">
+      <div className="overflow-x-auto rounded-lg border border-border bg-primary">
+        <table className="w-full min-w-[1000px] table-fixed border-collapse">
           <colgroup>
             <col className="w-[72px]" />
             <col />
@@ -105,6 +109,7 @@ export function IssuesGroup({
                   issue={issue}
                   repoId={repoId}
                   linkedTask={task}
+                  blocker={blockers.get(issue.number)}
                   workerName={
                     task ? workerNameById.get(task.worker_id) : undefined
                   }

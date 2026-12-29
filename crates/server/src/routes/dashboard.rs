@@ -393,6 +393,18 @@ pub struct RepoMilestone {
     pub cost_usd: f64,
 }
 
+/// An open PR of a repo, with where the dashboard sends the user for it.
+#[derive(Debug, Serialize, TS)]
+pub struct OpenPr {
+    #[ts(type = "number")]
+    pub pr_number: i64,
+    /// Issue the PR was opened for, when known.
+    #[ts(type = "number | null")]
+    pub issue_number: Option<i64>,
+    pub title: Option<String>,
+    pub workspace_id: Option<Uuid>,
+}
+
 #[derive(Debug, Serialize, TS)]
 pub struct RepoOverview {
     pub repo_id: Uuid,
@@ -402,8 +414,7 @@ pub struct RepoOverview {
     pub running: i64,
     #[ts(type = "number")]
     pub blocked: i64,
-    #[ts(type = "number")]
-    pub open_prs: i64,
+    pub open_prs: Vec<OpenPr>,
     /// Latest task start or finish. SQLite datetime string (UTC).
     pub last_activity: Option<String>,
     /// Agent hours per day, the last [`ACTIVITY_DAYS`] days, oldest first
@@ -699,14 +710,28 @@ async fn get_overview(
         .collect();
 
     // Repos.
-    let open_prs: HashMap<Uuid, i64> = sqlx::query_as::<_, (Uuid, i64)>(
-        "SELECT repo_id, COUNT(*) FROM pull_requests
-          WHERE pr_status = 'open' AND repo_id IS NOT NULL GROUP BY repo_id",
+    let open_pr_rows: Vec<(Uuid, i64, Option<Uuid>)> = sqlx::query_as(
+        "SELECT repo_id, pr_number, workspace_id FROM pull_requests
+          WHERE pr_status = 'open' AND repo_id IS NOT NULL ORDER BY pr_number",
     )
     .fetch_all(pool)
-    .await?
-    .into_iter()
-    .collect();
+    .await?;
+    let mut open_prs: HashMap<Uuid, Vec<OpenPr>> = HashMap::new();
+    for (repo_id, pr_number, workspace_id) in open_pr_rows {
+        let issue_number = pr_issue.get(&(repo_id, pr_number)).copied();
+        let title = match issue_number {
+            Some(n) => RepoIssue::find_by_repo_and_number(pool, repo_id, n)
+                .await?
+                .map(|i| i.title),
+            None => None,
+        };
+        open_prs.entry(repo_id).or_default().push(OpenPr {
+            pr_number,
+            issue_number,
+            title,
+            workspace_id,
+        });
+    }
     let mut repo_rows = Vec::new();
     for repo in &repos {
         let mine: Vec<&TaskLite> = tasks.iter().filter(|t| t.repo_id == repo.id).collect();
@@ -768,7 +793,7 @@ async fn get_overview(
             milestone,
             running: running.iter().filter(|r| r.repo_id == repo.id).count() as i64,
             blocked: blockers.iter().filter(|b| b.repo_id == repo.id).count() as i64,
-            open_prs: open_prs.get(&repo.id).copied().unwrap_or(0),
+            open_prs: open_prs.remove(&repo.id).unwrap_or_default(),
             last_activity,
             activity: activity_hours
                 .remove(&repo.id)
