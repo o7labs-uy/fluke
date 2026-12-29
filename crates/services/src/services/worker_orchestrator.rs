@@ -1714,6 +1714,14 @@ pub async fn on_agent_finished(
         qa_phases::Gate::Testing => worker.role == ROLE_QA,
         qa_phases::Gate::Review { .. } => true,
     });
+    // An unreadable verdict goes back to its agent; the task stays
+    // in_progress until that run finishes.
+    if succeeded
+        && let Some(g) = &gate
+        && qa_phases::retry_invalid_verdict(db, container, workspace_id, g).await?
+    {
+        return Ok(());
+    }
     let mut gate_verdict: Option<(String, String)> = None;
     let mut docs_outcome = None;
     if succeeded {
@@ -6438,6 +6446,59 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(found, Some(task.id));
+    }
+
+    #[tokio::test]
+    async fn invalid_verdict_goes_back_to_its_agent_twice() {
+        use db::models::{execution_process::CreateExecutionProcess, session::CreateSession};
+
+        use crate::services::qa_phases::may_fix_verdict;
+
+        let db = setup_test_db().await;
+        let ws = insert_workspace(&db).await;
+        assert!(!may_fix_verdict(&db.pool, ws.id).await.unwrap());
+        let session = Session::create(
+            &db.pool,
+            &CreateSession {
+                executor: None,
+                name: None,
+            },
+            Uuid::new_v4(),
+            ws.id,
+        )
+        .await
+        .unwrap();
+        // The user's own message does not use up a retry.
+        for (prompt, may_fix) in [
+            ("hola", true),
+            ("[GATE DELIVERABLE INVALID]\nx", true),
+            ("[GATE DELIVERABLE INVALID]\nx", false),
+        ] {
+            ExecutionProcess::create(
+                &db.pool,
+                &CreateExecutionProcess {
+                    session_id: session.id,
+                    executor_action: ExecutorAction::new(
+                        ExecutorActionType::CodingAgentFollowUpRequest(
+                            CodingAgentFollowUpRequest {
+                                prompt: prompt.to_string(),
+                                session_id: "s".to_string(),
+                                reset_to_message_id: None,
+                                executor_config: ExecutorConfig::new(BaseCodingAgent::ClaudeCode),
+                                working_dir: None,
+                            },
+                        ),
+                        None,
+                    ),
+                    run_reason: ExecutionProcessRunReason::CodingAgent,
+                },
+                Uuid::new_v4(),
+                &[],
+            )
+            .await
+            .unwrap();
+            assert_eq!(may_fix_verdict(&db.pool, ws.id).await.unwrap(), may_fix);
+        }
     }
 
     #[tokio::test]

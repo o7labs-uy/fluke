@@ -32,15 +32,18 @@ use db::{
     DBService,
     models::{
         change_request::ChangeRequest,
+        execution_process::ExecutionProcess,
         pull_request::PullRequest,
         repo::Repo,
         repo_issue::RepoIssue,
+        session::Session,
         worker::{self, Worker},
         worker_task::{self, CreateWorkerTask, WorkerTask},
         workspace::Workspace,
         workspace_repo::WorkspaceRepo,
     },
 };
+use executors::actions::ExecutorActionType;
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use tokio::sync::RwLock;
@@ -60,9 +63,27 @@ pub fn gate_prompt_contract(path: &str) -> String {
         "[GATE DELIVERABLE]\nEscribí `{path}` en la raíz del repo/worktree (donde vive `.git`); creá `.vk` si falta. Está permitido escribir este archivo de control aunque tu rol no modifique código. No lo commitees.\n\
          Esquema: objeto JSON con `verdict` (string: `pass` o `fail`) y `reasons` (string opcional, por defecto vacío). Para fail describí los hallazgos y cómo reproducirlos; no inventes un pass.\n\
          Ejemplo JSON válido (usá tu resultado real):\n```json\n{GATE_JSON_EXAMPLE}\n```\n\
+         Generá el archivo con un serializador JSON (por ejemplo `json.dump` o `JSON.stringify`), no a mano: una barra invertida sin escapar en `reasons` (una regex, una ruta de Windows) lo invalida. Antes de terminar, leelo con un parser JSON para confirmar que es válido.\n\
          Archivo ausente, JSON inválido o esquema incorrecto son errores de entrega, no un fail funcional."
     )
 }
+
+/// First line of the follow-up that hands an unreadable verdict back to its
+/// agent; the retries of a session are counted by it.
+const VERDICT_FIX_HEADER: &str = "[GATE DELIVERABLE INVALID]";
+/// How many times an unreadable verdict goes back to the same agent before
+/// the phase fails.
+const MAX_VERDICT_FIXES: usize = 2;
+
+fn verdict_fix_prompt(path: &str, error: &str) -> String {
+    format!(
+        "{VERDICT_FIX_HEADER}\nTu veredicto no se pudo leer: {error}\n\n\
+         Corregí `{path}` conservando tu conclusión y tus hallazgos; no repitas la revisión si \
+         ya la terminaste.\n\n{}",
+        gate_prompt_contract(path)
+    )
+}
+
 pub const TEMPLATE_TDD: &str = "tdd";
 pub const VERDICT_PASS: &str = "pass";
 pub const VERDICT_FAIL: &str = "fail";
@@ -637,6 +658,75 @@ fn parse_gate_verdict(raw: &str) -> Result<GateVerdict, String> {
     Ok(verdict)
 }
 
+/// The verdict a gate left in its worktree, or why it cannot be read.
+async fn load_gate_verdict(
+    pool: &SqlitePool,
+    workspace_id: Uuid,
+    path: &str,
+) -> Result<GateVerdict, String> {
+    let root = worktree_path(pool, workspace_id)
+        .await
+        .ok_or("no encontré el worktree de la fase.")?;
+    let raw = std::fs::read_to_string(root.join(path)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "el archivo no existe.".to_string(),
+        _ => format!("no pude leer el archivo: {e}"),
+    })?;
+    parse_gate_verdict(&raw)
+}
+
+/// Whether the agent of `workspace_id` still has a chance to fix its verdict.
+pub(crate) async fn may_fix_verdict(
+    pool: &SqlitePool,
+    workspace_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let Some(session) = Session::find_latest_by_workspace_id(pool, workspace_id).await? else {
+        return Ok(false);
+    };
+    let fixes = ExecutionProcess::find_by_session_id(pool, session.id, false)
+        .await?
+        .iter()
+        .filter(|p| {
+            p.executor_action().is_ok_and(|a| {
+                matches!(&a.typ, ExecutorActionType::CodingAgentFollowUpRequest(req)
+                    if req.prompt.starts_with(VERDICT_FIX_HEADER))
+            })
+        })
+        .count();
+    Ok(fixes < MAX_VERDICT_FIXES)
+}
+
+/// A gate's agent finished with an unreadable verdict: hand the error back
+/// to the same session. `true` when it is fixing it, so the caller must not
+/// finalize the task yet.
+pub async fn retry_invalid_verdict(
+    db: &DBService,
+    container: &(impl ContainerService + Send + Sync),
+    workspace_id: Uuid,
+    gate: &Gate,
+) -> Result<bool, sqlx::Error> {
+    let pool = &db.pool;
+    let Some(path) = gate.verdict_path() else {
+        return Ok(false);
+    };
+    let Err(error) = load_gate_verdict(pool, workspace_id, &path).await else {
+        return Ok(false);
+    };
+    if !may_fix_verdict(pool, workspace_id).await? {
+        return Ok(false);
+    }
+    let Some(workspace) = Workspace::find_by_id(pool, workspace_id).await? else {
+        return Ok(false);
+    };
+    let prompt = verdict_fix_prompt(&path, &error);
+    let started = worker_orchestrator::start_agent_follow_up(db, container, &workspace, &prompt)
+        .await?
+        .is_some();
+    if started {
+        info!(%workspace_id, gate = %gate.kind(), %error, "Unreadable verdict handed back to its agent");
+    }
+    Ok(started)
+}
+
 /// Read and store the verdict of a gate task that just finished, before its
 /// worktree is archived. Returns `(verdict, reasons)`.
 pub async fn read_gate_verdict(
@@ -646,17 +736,14 @@ pub async fn read_gate_verdict(
     gate: &Gate,
 ) -> Option<(String, String)> {
     let path = gate.verdict_path()?;
-    let parsed = match worktree_path(pool, workspace_id).await {
-        Some(root) => std::fs::read_to_string(root.join(&path))
-            .ok()
-            .and_then(|raw| parse_gate_verdict(&raw).ok()),
-        None => None,
-    };
-    let (verdict, reasons) = match parsed {
-        Some(v) => (v.verdict, v.reasons),
-        None => (
+    let (verdict, reasons) = match load_gate_verdict(pool, workspace_id, &path).await {
+        Ok(v) => (v.verdict, v.reasons),
+        Err(e) => (
             VERDICT_ERROR.to_string(),
-            format!("{} no dejó un veredicto válido en {path}.", gate.label()),
+            format!(
+                "{} no dejó un veredicto válido en {path}: {e}",
+                gate.label()
+            ),
         ),
     };
     if let Err(e) = WorkerTask::set_qa_result(pool, task.id, None, Some(&verdict)).await {
@@ -861,6 +948,8 @@ mod tests {
             r#"{"verdict":true}"#,
             r#"{"verdict":"fail","reasons":[]}"#,
             "not JSON",
+            // A regex pasted without escaping its backslash (PR #875).
+            r#"{"verdict":"pass","reasons":"/^\/issues(\?|$)/"}"#,
         ] {
             assert!(parse_gate_verdict(raw).is_err(), "{raw}");
         }

@@ -1156,8 +1156,8 @@
             "hint": "Il attend votre réponse."
           },
           "failed": {
-            "title": "La même chose échoue plusieurs fois de suite",
-            "hint": "Tests ou CI en rouge après N tentatives."
+            "title": "La phase s'est terminée par une erreur",
+            "hint": "L'agent a échoué ou n'a pas laissé de livrable valide."
           },
           "review_cap": {
             "title": "Les tours de review sont épuisés",
