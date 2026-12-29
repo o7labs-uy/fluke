@@ -13,7 +13,7 @@ use tauri::Manager;
 use tauri::{Emitter, Listener};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::{sync::Mutex, time::sleep};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{EnvFilter, prelude::*};
@@ -24,6 +24,9 @@ use utils::{
 use uuid::Uuid;
 
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// Update downloaded and waiting to be installed.
+type PendingUpdate = Arc<Mutex<Option<(Update, Vec<u8>)>>>;
 
 #[cfg(target_os = "linux")]
 mod linux_notifications;
@@ -146,8 +149,9 @@ fn main() {
 
     // Holds downloaded update bytes until the app exits or user restarts.
     // Created here (outside setup) so the RunEvent::Exit handler can access it.
-    let pending_update: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+    let pending_update: PendingUpdate = Arc::new(Mutex::new(None));
     let pending_for_setup = pending_update.clone();
+    #[cfg(not(target_os = "windows"))]
     let pending_for_exit = pending_update.clone();
 
     let mut builder = tauri::Builder::default()
@@ -279,7 +283,7 @@ fn main() {
                     let handle = restart_handle.clone();
                     let pending = pending_for_install.clone();
                     tauri::async_runtime::spawn(async move {
-                        install_pending_update(&handle, &pending).await;
+                        install_pending_update(&pending).await;
                         handle.restart();
                     });
                 });
@@ -313,11 +317,14 @@ fn main() {
             }
 
             // Install any pending update when the app exits (e.g. Cmd+Q)
-            // so the next launch uses the new version.
+            // so the next launch uses the new version. Not on Windows: the
+            // installer always relaunches the app, so quitting would reopen
+            // it. There the update installs only from the Update button.
+            #[cfg(not(target_os = "windows"))]
             if let tauri::RunEvent::Exit = _event {
                 // block_on is safe here — we're on the main (AppKit) thread,
                 // not inside the tokio runtime.
-                tauri::async_runtime::block_on(install_pending_update(_app, &pending_for_exit));
+                tauri::async_runtime::block_on(install_pending_update(&pending_for_exit));
             }
         });
 }
@@ -417,42 +424,27 @@ fn create_window<R: tauri::Runtime, M: tauri::Manager<R>>(
         .build()
 }
 
-/// Takes the pending update bytes (if any) and installs them.
-/// Requires a network call to re-fetch the `Update` metadata.
-async fn install_pending_update(app: &tauri::AppHandle, pending: &Mutex<Option<Vec<u8>>>) {
-    let bytes = match pending.lock().await.take() {
-        Some(b) => b,
-        None => return,
+/// Installs the downloaded update, if any.
+async fn install_pending_update(pending: &Mutex<Option<(Update, Vec<u8>)>>) {
+    let Some((update, bytes)) = pending.lock().await.take() else {
+        return;
     };
-    tracing::info!("Installing pending update…");
-    let updater = match app.updater() {
-        Ok(u) => u,
-        Err(e) => {
-            tracing::error!("Failed to init updater for install: {e}");
-            return;
-        }
-    };
-    match updater.check().await {
-        Ok(Some(update)) => {
-            if let Err(e) = update.install(bytes) {
-                tracing::error!("Failed to install update: {e}");
-            } else {
-                tracing::info!("Update installed, will apply on next launch");
-            }
-        }
-        Ok(None) => {
-            tracing::warn!("Update no longer available when trying to install");
-        }
-        Err(e) => {
-            tracing::error!("Failed to check for update during install: {e}");
-        }
+    tracing::info!("Installing update {}…", update.version);
+    if let Err(e) = update.install(bytes) {
+        tracing::error!("Failed to install update: {e}");
+    } else {
+        tracing::info!("Update installed, will apply on next launch");
     }
 }
 
-async fn check_for_updates(app: tauri::AppHandle, pending_update: Arc<Mutex<Option<Vec<u8>>>>) {
-    let has_pending_update = pending_update.lock().await.is_some();
-    if has_pending_update {
-        tracing::info!("Update already downloaded; skipping update check");
+async fn check_for_updates(app: tauri::AppHandle, pending_update: PendingUpdate) {
+    // Already downloaded: announce it again, since the event is lost if the
+    // frontend was not listening yet or reloaded.
+    if let Some((update, _)) = pending_update.lock().await.as_ref() {
+        let _ = app.emit(
+            "update-installed",
+            serde_json::json!({ "newVersion": update.version }),
+        );
         return;
     }
 
@@ -489,7 +481,7 @@ async fn check_for_updates(app: tauri::AppHandle, pending_update: Arc<Mutex<Opti
             match update.download(|_, _| {}, || {}).await {
                 Ok(bytes) => {
                     tracing::info!("Update {new_version} downloaded, waiting for user to restart");
-                    *pending_update.lock().await = Some(bytes);
+                    *pending_update.lock().await = Some((update, bytes));
                     let _ = app.emit(
                         "update-installed",
                         serde_json::json!({ "newVersion": new_version }),
@@ -509,10 +501,7 @@ async fn check_for_updates(app: tauri::AppHandle, pending_update: Arc<Mutex<Opti
     }
 }
 
-async fn run_periodic_update_checks(
-    app: tauri::AppHandle,
-    pending_update: Arc<Mutex<Option<Vec<u8>>>>,
-) {
+async fn run_periodic_update_checks(app: tauri::AppHandle, pending_update: PendingUpdate) {
     check_for_updates(app.clone(), pending_update.clone()).await;
 
     loop {
