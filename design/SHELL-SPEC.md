@@ -268,6 +268,12 @@ main (default VSCode), **no** debajo de sidebar/aside.
   flecha va al padre de la sección: issue -> Issues (mismo `repo`);
   workspace, Pilot report, Export, Source control, Kanban -> Dashboard;
   VS Code -> su workspace.
+- **Alcance de #852**: la pila restaura siempre ruta + search (filtros y
+  agrupamiento en la URL). Ninguna pantalla consume todavía
+  `useNavigationMemento`: capturar y restaurar selección y scroll (Issues,
+  Dashboard, Source control, Kanban) es de los issues de la ola 1, que solo
+  deben registrar el hook. Sin hook registrado el memento queda vacío y la
+  vuelta funciona igual, solo con la ruta.
 
 ---
 
