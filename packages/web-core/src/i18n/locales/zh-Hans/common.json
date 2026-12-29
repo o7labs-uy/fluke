@@ -811,6 +811,7 @@
     },
     "archiveAction": "归档",
     "taskStatus": {
+      "approved": "已批准",
       "queued": "排队中",
       "in_progress": "进行中",
       "in_review": "审查中",
@@ -822,6 +823,7 @@
       "viewInSprint": "在 Sprint 中查看"
     },
     "table": {
+      "blocked": "已阻塞",
       "issue": "Issue",
       "title": "标题",
       "state": "状态",

@@ -1287,7 +1287,13 @@ export type RepoMilestone = { name: string,
  */
 status: string, current_wave: number | null, waiting_reason: string | null, waves: Array<Wave>, issues_total: number, issues_closed: number, cost_usd: number, };
 
-export type RepoOverview = { repo_id: string, name: string, milestone: RepoMilestone | null, running: number, blocked: number, open_prs: number, 
+export type OpenPr = { pr_number: number, 
+/**
+ * Issue the PR was opened for, when known.
+ */
+issue_number: number | null, title: string | null, workspace_id: string | null, };
+
+export type RepoOverview = { repo_id: string, name: string, milestone: RepoMilestone | null, running: number, blocked: number, open_prs: Array<OpenPr>, 
 /**
  * Latest task start or finish. SQLite datetime string (UTC).
  */

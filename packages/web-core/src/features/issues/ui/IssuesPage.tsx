@@ -39,6 +39,7 @@ import {
   readStoredGroupBy,
   rememberIssuesView,
 } from '@/features/issues/model/issuesView';
+import { useIssueBlockers } from '@/features/issues/model/useIssueBlockers';
 import { useIssueTabIntent } from '@/features/issues/model/useIssueTabIntent';
 import { IssuesEmptyState } from './IssuesEmptyState';
 import { IssuesToolbar } from './IssuesToolbar';
@@ -377,6 +378,8 @@ export function IssuesPage() {
     }
     return map;
   }, [allTasks, selectedRepoId]);
+
+  const blockers = useIssueBlockers(selectedRepoId);
 
   const isSyncing = syncMutation.isPending;
   const hasIssues = issues.length > 0;
@@ -752,6 +755,7 @@ export function IssuesPage() {
                   taskByIssueNumber={activeTaskByIssueNumber}
                   workerNameById={workerNameById}
                   branchByWorkspaceId={branchByWorkspaceId}
+                  blockers={blockers}
                   selectedIssueId={selectedIssue?.id}
                   onSelectIssue={handleSelectIssue}
                   onArchive={handleCloseIssue}

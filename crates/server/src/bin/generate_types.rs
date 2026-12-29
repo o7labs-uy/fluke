@@ -271,6 +271,7 @@ fn generate_types_content() -> String {
         server::routes::dashboard::WaveCell::decl(),
         server::routes::dashboard::Wave::decl(),
         server::routes::dashboard::RepoMilestone::decl(),
+        server::routes::dashboard::OpenPr::decl(),
         server::routes::dashboard::RepoOverview::decl(),
         server::routes::dashboard::PhaseChip::decl(),
         server::routes::dashboard::RunningTask::decl(),

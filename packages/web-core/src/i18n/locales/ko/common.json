@@ -811,6 +811,7 @@
     },
     "archiveAction": "보관",
     "taskStatus": {
+      "approved": "승인됨",
       "queued": "대기 중",
       "in_progress": "진행 중",
       "in_review": "검토 중",
@@ -822,6 +823,7 @@
       "viewInSprint": "스프린트에서 보기"
     },
     "table": {
+      "blocked": "차단됨",
       "issue": "이슈",
       "title": "제목",
       "state": "상태",
