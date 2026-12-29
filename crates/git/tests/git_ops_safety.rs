@@ -1545,3 +1545,23 @@ fn merge_base_ahead_of_task_should_error() {
         "Merge should error when base branch is ahead of task branch"
     );
 }
+
+/// A registered repo whose folder was moved or deleted (#865, #867): both the
+/// CLI and the libgit2 paths report the same recognizable error.
+#[test]
+fn missing_repo_folder_is_reported_as_such() {
+    let td = TempDir::new().unwrap();
+    let gone = td.path().join("moved-away");
+    let git = GitService::new();
+
+    assert!(
+        git.list_remotes(&gone)
+            .unwrap_err()
+            .is_repo_folder_missing()
+    );
+    assert!(
+        git.check_branch_exists(&gone, "main")
+            .unwrap_err()
+            .is_repo_folder_missing()
+    );
+}
