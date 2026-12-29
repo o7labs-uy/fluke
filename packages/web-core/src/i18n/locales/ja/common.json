@@ -1858,6 +1858,7 @@
   },
   "director": {
     "appErrors": {
+      "existing": "Fluke · 報告済みのエラー",
       "title": "Fluke がアプリのエラーを検出しました",
       "count": "x {{count}}",
       "ignore": "無視",

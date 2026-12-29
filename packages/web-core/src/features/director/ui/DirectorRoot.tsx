@@ -16,10 +16,7 @@ import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { useCurrentAppDestination } from '@/shared/hooks/useCurrentAppDestination';
 import { isFlukeDestination } from '@/shared/lib/routes/appNavigation';
-import {
-  type AppErrorNotice,
-  useDirectorStore,
-} from '../model/useDirectorStore';
+import { useDirectorStore } from '../model/useDirectorStore';
 import {
   isWaitingForUser,
   missionLabel,
@@ -43,11 +40,7 @@ import {
 import { FlukeFocusDialog } from './FlukeFocusDialog';
 import { FlukeOrbParts } from './MissionRing';
 import { useFlukeEventsLive } from '../model/useFlukeEventsLive';
-import {
-  useAppErrorsLive,
-  ignoreAppError,
-  reportAppErrorAsBug,
-} from '../model/useAppErrorsLive';
+import { AppErrorNotifications } from './AppErrorBubbles';
 
 /**
  * The Director ("Fluke" in the UI), mounted once in the app shell: a floating
@@ -56,124 +49,11 @@ import {
  * `useDirectorStore`, so it survives navigation and repo changes.
  */
 export function DirectorRoot() {
-  useAppErrorsLive();
   return (
     <>
       <DirectorViews />
-      <AppErrorBubbles />
+      <AppErrorNotifications />
     </>
-  );
-}
-
-function AppErrorBubbles() {
-  const { t } = useTranslation('common');
-  const errors = useDirectorStore((s) => s.appErrors);
-  const ignored = useDirectorStore((s) => s.ignoredErrors);
-  const visible = errors.filter(
-    (error) => !ignored.includes(error.fingerprint)
-  );
-  if (!visible.length) return null;
-  return createPortal(
-    <div
-      className="fixed bottom-[100px] right-7 z-[90] flex max-h-[calc(100vh-140px)] w-[320px] max-w-[calc(100vw-3.5rem)] flex-col gap-2 overflow-y-auto"
-      aria-live="polite"
-      aria-relevant="additions text"
-    >
-      {visible.map((error) => (
-        <section
-          key={error.fingerprint}
-          className="rounded-lg border border-border/60 bg-primary p-3 shadow-overlay"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <p className="text-label font-semibold text-high">
-              {t('director.appErrors.title')}
-            </p>
-            <span className="shrink-0 font-mono text-label tabular-nums text-low">
-              {t('director.appErrors.count', { count: error.count })}
-            </span>
-          </div>
-          <p className="mt-2 break-words text-body text-normal">
-            {error.message}
-          </p>
-          <AppErrorActions error={error} />
-        </section>
-      ))}
-    </div>,
-    document.body
-  );
-}
-
-const REPORT_ERROR_CODES = [
-  'auth',
-  'forbidden',
-  'not_found',
-  'rejected',
-  'rate_limited',
-  'network',
-  'gh_missing',
-  'gone',
-  'unexpected',
-  'other',
-];
-
-const APP_ERROR_BUTTON =
-  'min-h-8 rounded-md border border-border/60 px-3 text-label text-normal hover:bg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand disabled:opacity-60';
-
-function AppErrorActions({ error }: { error: AppErrorNotice }) {
-  const { t } = useTranslation('common');
-  const report = useDirectorStore((s) => s.bugReports[error.fingerprint]);
-  const created =
-    report?.status === 'created'
-      ? report
-      : error.issue
-        ? { number: error.issue.number, url: error.issue.url }
-        : null;
-  const sending = report?.status === 'sending';
-  return (
-    <div className="mt-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => ignoreAppError(error.fingerprint)}
-          className={APP_ERROR_BUTTON}
-        >
-          {t('director.appErrors.ignore')}
-        </button>
-        {created ? (
-          <a
-            href={created.url}
-            target="_blank"
-            rel="noreferrer"
-            className="text-label text-brand underline"
-          >
-            {t('director.appErrors.issue', { number: created.number })}
-          </a>
-        ) : (
-          <button
-            type="button"
-            disabled={sending}
-            onClick={() => void reportAppErrorAsBug(error.fingerprint)}
-            className={APP_ERROR_BUTTON}
-          >
-            {sending
-              ? t('director.appErrors.reporting')
-              : report?.status === 'failed'
-                ? t('director.appErrors.retry')
-                : t('director.appErrors.reportBug')}
-          </button>
-        )}
-      </div>
-      {report?.status === 'failed' && (
-        <p role="alert" className="mt-2 break-words text-label text-error">
-          {t(
-            `director.appErrors.reportErrors.${REPORT_ERROR_CODES.includes(report.code) ? report.code : 'unknown'}`
-          )}
-          {report.code === 'other' && report.detail
-            ? ` (${report.detail})`
-            : null}
-        </p>
-      )}
-    </div>
   );
 }
 

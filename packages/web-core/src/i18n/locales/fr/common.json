@@ -1870,6 +1870,7 @@
   },
   "director": {
     "appErrors": {
+      "existing": "Fluke · Erreur déjà signalée",
       "title": "Fluke a détecté une erreur de l’application",
       "count": "x {{count}}",
       "ignore": "Ignorer",

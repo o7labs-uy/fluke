@@ -2155,6 +2155,7 @@
   },
   "director": {
     "appErrors": {
+      "existing": "Fluke · Already reported",
       "title": "Fluke detected an app error",
       "count": "x {{count}}",
       "ignore": "Ignore",

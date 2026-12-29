@@ -1,23 +1,70 @@
 import { useEffect } from 'react';
+import { create } from 'zustand';
 import { makeLocalApiRequest } from '@/shared/lib/localApiTransport';
 import { getCurrentHostId, useHostId } from '@/shared/providers/HostIdProvider';
 import { type AppErrorNotice, useDirectorStore } from './useDirectorStore';
 
+type AppErrorsState = Pick<
+  ReturnType<typeof useDirectorStore.getState>,
+  | 'appErrors'
+  | 'ignoredErrors'
+  | 'errorSession'
+  | 'setAppErrors'
+  | 'ignoreAppError'
+  | 'bugReports'
+  | 'setBugReport'
+>;
+
+/** Whether the app shell is mounted and already showing the notices. */
+export const useErrorShellStore = create(() => ({ mounted: false }));
+
+// Local UI notices survive remote navigation and the crash fallback mounting.
+export const useLocalAppErrorsStore = create<AppErrorsState>((set) => ({
+  appErrors: [],
+  ignoredErrors: [],
+  errorSession: null,
+  bugReports: {},
+  setBugReport: (fingerprint, state) =>
+    set((s) => ({ bugReports: { ...s.bugReports, [fingerprint]: state } })),
+  setAppErrors: (errorSession, appErrors) =>
+    set((s) => ({
+      errorSession,
+      appErrors,
+      ignoredErrors: s.errorSession === errorSession ? s.ignoredErrors : [],
+      bugReports: s.errorSession === errorSession ? s.bugReports : {},
+    })),
+  ignoreAppError: (fingerprint) =>
+    set((s) => ({
+      ignoredErrors: [...new Set([...s.ignoredErrors, fingerprint])],
+    })),
+}));
+
+/** 'local' is this installation (UI errors); 'current' is the selected host. */
+export type AppErrorScope = 'current' | 'local';
+
+export const appErrorsStore = (scope: AppErrorScope) =>
+  scope === 'local' ? useLocalAppErrorsStore : useDirectorStore;
+
 /** Poll finite snapshots: relay signing and WebRTC buffer whole responses,
  * so an infinite SSE body would never reach their receiver. */
-export function useAppErrorsLive() {
-  const hostId = useHostId();
+export function useAppErrorsLive(scope: AppErrorScope = 'current') {
+  const selectedHostId = useHostId();
+  const hostId = scope === 'local' ? null : selectedHostId;
+  const store = appErrorsStore(scope);
   useEffect(() => {
-    useDirectorStore.setState({
-      appErrors: [],
-      ignoredErrors: [],
-      bugReports: {},
-      errorSession: null,
-    });
+    if (scope === 'current')
+      store.setState({
+        appErrors: [],
+        ignoredErrors: [],
+        bugReports: {},
+        errorSession: null,
+      });
+    // Local snapshots have their own subscription, even with a remote host.
+    if (scope === 'current' && hostId === null) return;
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
     const dismissalRetry = setInterval(() => {
-      const { appErrors, ignoredErrors } = useDirectorStore.getState();
+      const { appErrors, ignoredErrors } = store.getState();
       for (const error of appErrors) {
         if (ignoredErrors.includes(error.fingerprint))
           void sendIgnore(error.fingerprint, hostId, controller.signal);
@@ -25,7 +72,7 @@ export function useAppErrorsLive() {
     }, 2_000);
     const poll = async () => {
       try {
-        await loadAppErrorsSnapshot(hostId, controller.signal);
+        await loadAppErrorsSnapshot(hostId, controller.signal, scope);
       } catch {
         // Transport failures are never reported by the reporter itself.
         // The next finite snapshot catches up from the session store.
@@ -39,12 +86,13 @@ export function useAppErrorsLive() {
       clearInterval(dismissalRetry);
       controller.abort();
     };
-  }, [hostId]);
+  }, [hostId, scope, store]);
 }
 
 export async function loadAppErrorsSnapshot(
   hostId: string | null,
-  signal: AbortSignal
+  signal: AbortSignal,
+  scope: AppErrorScope = 'current'
 ) {
   const request = new AbortController();
   const abort = () => request.abort();
@@ -81,7 +129,7 @@ export async function loadAppErrorsSnapshot(
     )
       throw new Error('Invalid error snapshot');
     if (!request.signal.aborted)
-      useDirectorStore
+      appErrorsStore(scope)
         .getState()
         .setAppErrors(snapshot.session_id, snapshot.errors.slice(0, 50));
   } finally {
@@ -108,8 +156,11 @@ async function sendIgnore(
 /** Create a GitHub issue for the error. The backend is idempotent per
  * fingerprint, so a double click or retry returns the same issue. The notice
  * stays visible whatever happens; failures only set the card's state. */
-export async function reportAppErrorAsBug(fingerprint: string) {
-  const { bugReports, setBugReport } = useDirectorStore.getState();
+export async function reportAppErrorAsBug(
+  fingerprint: string,
+  scope: AppErrorScope = 'current'
+) {
+  const { bugReports, setBugReport } = appErrorsStore(scope).getState();
   if (bugReports[fingerprint]?.status === 'sending') return;
   setBugReport(fingerprint, { status: 'sending' });
   try {
@@ -122,7 +173,7 @@ export async function reportAppErrorAsBug(fingerprint: string) {
           screen: `${window.location.pathname}${window.location.search}${window.location.hash}`,
         }),
         hostScope: 'explicit',
-        hostId: getCurrentHostId(),
+        hostId: scope === 'local' ? null : getCurrentHostId(),
       }
     );
     const body = (await response.json().catch(() => null)) as {
@@ -153,7 +204,11 @@ export async function reportAppErrorAsBug(fingerprint: string) {
   }
 }
 
-export function ignoreAppError(fingerprint: string) {
-  useDirectorStore.getState().ignoreAppError(fingerprint);
-  void sendIgnore(fingerprint, getCurrentHostId());
+export function ignoreAppError(
+  fingerprint: string,
+  scope: AppErrorScope = 'current'
+) {
+  const store = appErrorsStore(scope);
+  store.getState().ignoreAppError(fingerprint);
+  void sendIgnore(fingerprint, scope === 'local' ? null : getCurrentHostId());
 }
