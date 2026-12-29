@@ -6306,20 +6306,16 @@ mod tests {
             .unwrap();
 
         let (repo, _tmp) = insert_repo(&db, "profiles-repo").await;
-        let neo_task = WorkerTask::append(
-            &pool,
-            neo.id,
-            &CreateWorkerTask {
-                repo_id: repo.id,
-                title: "history".to_string(),
-                prompt: "done long ago".to_string(),
-                issue_number: Some(1),
-                skills: Vec::new(),
-                issue_labels: Vec::new(),
-                source: worker_task::SOURCE_KANBAN.to_string(),
-                territory_globs: Vec::new(),
-            },
+        // Raw SQL: the model reads columns added after this point.
+        let neo_task = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO worker_tasks (id, worker_id, repo_id, position, title, prompt)
+             VALUES (?1, ?2, ?3, 0, 'history', 'done long ago')",
         )
+        .bind(neo_task)
+        .bind(neo.id)
+        .bind(repo.id)
+        .execute(&pool)
         .await
         .unwrap();
         let neo_ws = insert_workspace(&db).await;
@@ -6358,7 +6354,7 @@ mod tests {
 
         let task_owner: Uuid =
             sqlx::query_scalar("SELECT worker_id FROM worker_tasks WHERE id = ?1")
-                .bind(neo_task.id)
+                .bind(neo_task)
                 .fetch_one(&pool)
                 .await
                 .expect("history kept");
