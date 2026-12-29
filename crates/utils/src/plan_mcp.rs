@@ -32,18 +32,28 @@ pub fn set_server_addr(addr: SocketAddr) {
     let _ = SERVER_ADDR.set(addr);
 }
 
+/// Dirección a la que conectarse: la que el servidor bindeó de verdad. En la
+/// app de escritorio se bindea `localhost`, que en Windows puede quedar solo en
+/// `::1`; armar la URL con `127.0.0.1` fijo da "connection refused".
+fn connect_addr() -> Option<SocketAddr> {
+    let mut addr = *SERVER_ADDR.get()?;
+    if addr.ip().is_unspecified() {
+        addr.set_ip(match addr {
+            SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    Some(addr)
+}
+
 pub fn url_for_workspace(workspace_id: &str) -> Option<String> {
-    let port = SERVER_ADDR.get()?.port();
-    Some(format!(
-        "http://127.0.0.1:{port}/api/plan-mcp/{workspace_id}"
-    ))
+    let addr = connect_addr()?;
+    Some(format!("http://{addr}/api/plan-mcp/{workspace_id}"))
 }
 
 pub fn director_url_for_session(session_id: &str) -> Option<String> {
-    let port = SERVER_ADDR.get()?.port();
-    Some(format!(
-        "http://127.0.0.1:{port}/api/director-mcp/{session_id}"
-    ))
+    let addr = connect_addr()?;
+    Some(format!("http://{addr}/api/director-mcp/{session_id}"))
 }
 
 /// Escribe el `--mcp-config` para una URL de plan. Un archivo por workspace
@@ -60,7 +70,11 @@ pub async fn director_mcp_config_file(url: &str) -> Option<PathBuf> {
 async fn write_config(server: &str, dir_name: &str, url: &str) -> Option<PathBuf> {
     let key = url.rsplit('/').next().unwrap_or("default");
     let config = serde_json::json!({
-        "mcpServers": { server: { "type": "http", "url": url } }
+        // Fluke's tools are in its prompt from the start: otherwise it
+        // spends a step searching for them before the first call.
+        "mcpServers": { server: {
+            "type": "http", "url": url, "alwaysLoad": server == "fluke_director"
+        } }
     });
     let dir = crate::assets::asset_dir().join(dir_name);
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {

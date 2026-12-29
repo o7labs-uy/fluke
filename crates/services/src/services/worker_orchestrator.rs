@@ -1430,7 +1430,8 @@ pub async fn on_pr_merged(
 /// agent actions into real GitHub side effects (AGENT-ACTIONS-SPEC.md).
 ///
 /// Returns `Ok(true)` when the caller should keep going along the happy path,
-/// or `Ok(false)` when the hook marked the task `failed` (invalid file, DB
+/// or `Ok(false)` when the hook marked the task `failed` (an unreadable
+/// `.vk/actions.json` does NOT: it is recorded in `ingest_error`, DB
 /// error, or a definitive action failure). On `false` the caller must not
 /// overwrite the task status back to done/in_review; archiving and next-task
 /// dispatch still run as usual.
@@ -1491,12 +1492,22 @@ async fn hook_agent_actions(
     let actions = match agent_actions_ingest::read_actions(&worktree_path, &workspace_root) {
         Ok(v) => v,
         Err(e) => {
+            // The agent's work is done (code pushed, PR exists): an unreadable
+            // actions file must not fail the task. Record the full error so
+            // the UI can show it, and carry on as if nothing was declared.
             let reason = format!("Ingest de agent_actions falló: {e}");
-            WorkerTask::set_failed(pool, task_id, &reason).await?;
             warn!(task_id = %task_id, "{}", reason);
-            return Ok(false);
+            if let Err(db_err) = WorkerTask::set_ingest_error(pool, task_id, Some(&reason)).await
+            {
+                warn!(task_id = %task_id, "no pude registrar el error de ingest: {db_err}");
+            }
+            return Ok(true);
         }
     };
+    // A readable file supersedes any error recorded by a previous ingest.
+    if let Err(db_err) = WorkerTask::set_ingest_error(pool, task_id, None).await {
+        warn!(task_id = %task_id, "no pude limpiar el error de ingest: {db_err}");
+    }
     if actions.is_empty() {
         return Ok(true);
     }
@@ -1774,11 +1785,16 @@ pub async fn on_agent_finished(
     }
 
     // Gate passed → next gate or review; failed → back to the developer.
-    if let (Some(g), Some((verdict, reasons))) = (&gate, &gate_verdict)
-        && let Err(e) =
+    if let (Some(g), Some((verdict, reasons))) = (&gate, &gate_verdict) {
+        if verdict == qa_phases::VERDICT_ERROR {
+            fail_gate_without_verdict(pool, task.id, reasons).await;
+        } else if let Err(e) =
             qa_phases::after_gate(config, db, container, &task, g, verdict, reasons).await
-    {
-        warn!(task_id = %task.id, "Failed to act on the gate verdict: {}", e);
+        {
+            warn!(task_id = %task.id, "Failed to act on the gate verdict: {}", e);
+            let msg = format!("No pude continuar el flujo tras la fase {}: {e}", g.label());
+            fail_gate_without_verdict(pool, task.id, &msg).await;
+        }
     }
     // Docs pushed → the PR monitor resumes the gates on the new head once its
     // CI is green; nothing to document → resume them now.
@@ -1828,6 +1844,15 @@ pub async fn on_agent_finished(
     }
 
     Ok(())
+}
+
+/// A gate that could not complete (no valid verdict, or the flow could not go
+/// on after it) is a failed phase: the plan shows it and Retry requeues it
+/// (#822). A DB error is logged so the worker's queue still advances.
+async fn fail_gate_without_verdict(pool: &sqlx::SqlitePool, task_id: Uuid, reason: &str) {
+    if let Err(e) = WorkerTask::set_failed_with_kind(pool, task_id, reason, None).await {
+        warn!(task_id = %task_id, "Failed to mark the gate as failed: {}", e);
+    }
 }
 
 /// Reviewer role, agent just finished: read `.vk/review.json`, validate it,
@@ -5554,6 +5579,8 @@ fn build_worker_prompt(soul: &str, task_prompt: &str, target_branch: &str, role:
         prompt.push_str("\n\n---\n\n");
         prompt.push_str(ANALYST_EXECUTION_LABELS_CONTRACT);
     }
+    prompt.push_str("\n\n---\n\n");
+    prompt.push_str(crate::services::base_instructions::LANGUAGE_RULE);
     prompt
 }
 
@@ -5660,6 +5687,23 @@ mod tests {
         let task_pos = prompt.find("do it").unwrap();
         assert!(base_pos < soul_pos);
         assert!(soul_pos < task_pos);
+    }
+
+    /// Every role closes with the language rule, after any English contract.
+    #[test]
+    fn every_role_prompt_ends_with_the_language_rule() {
+        for role in [
+            ROLE_DEVELOPER,
+            ROLE_ANALYST,
+            ROLE_DESIGNER,
+            db::models::worker::ROLE_REVIEWER,
+        ] {
+            let prompt = build_worker_prompt("soul", "hacelo", "main", role);
+            assert!(
+                prompt.ends_with(crate::services::base_instructions::LANGUAGE_RULE),
+                "{role}"
+            );
+        }
     }
 
     /// The env var precedence tests share a single process-global variable,
@@ -5779,7 +5823,7 @@ mod tests {
             contract_pos < labels_pos,
             "labels contract must come after the outbox contract it refines"
         );
-        assert!(prompt.trim_end().ends_with("crosses that line."));
+        assert!(prompt.contains("crosses that line.\n\n---\n\n[LANGUAGE]"));
     }
 
     /// The label convention IS the execution-graph feature: there is no
@@ -6297,6 +6341,75 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ws_owner, daniel.id);
+    }
+
+    #[tokio::test]
+    async fn gate_without_valid_verdict_ends_failed_and_retryable() {
+        // #822: Testing finished without a valid `.vk/qa.json`. The task must
+        // be `failed` (visible in the plan, found by Retry), not `done`.
+        use crate::services::qa_phases::{self, Gate};
+
+        let db = setup_test_db().await;
+        let qa = qa_phases::profile_for(&db.pool, db::models::worker::ROLE_QA)
+            .await
+            .unwrap()
+            .expect("QA profile");
+        let (repo, _tmp) = insert_repo(&db, "gate-no-verdict-repo").await;
+        let ws = insert_workspace(&db).await;
+        let task = WorkerTask::append(
+            &db.pool,
+            qa.id,
+            &CreateWorkerTask {
+                repo_id: repo.id,
+                title: "Testing PR #50".to_string(),
+                prompt: "test".to_string(),
+                issue_number: Some(50),
+                skills: Vec::new(),
+                issue_labels: Vec::new(),
+                source: worker_task::SOURCE_KANBAN.to_string(),
+                territory_globs: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        WorkerTask::set_kind(&db.pool, task.id, &Gate::Testing.kind())
+            .await
+            .unwrap();
+        WorkerTask::set_status(&db.pool, task.id, worker_task::STATUS_DONE)
+            .await
+            .unwrap();
+
+        let (verdict, reasons) =
+            qa_phases::read_gate_verdict(&db.pool, ws.id, &task, &Gate::Testing)
+                .await
+                .expect("a gate with a verdict file");
+        assert_eq!(verdict, qa_phases::VERDICT_ERROR);
+        fail_gate_without_verdict(&db.pool, task.id, &reasons).await;
+
+        let (status, reason, qa_verdict): (String, Option<String>, Option<String>) =
+            sqlx::query_as(
+                "SELECT status, failure_reason, qa_verdict FROM worker_tasks WHERE id = ?1",
+            )
+            .bind(task.id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "failed");
+        assert_eq!(reason.as_deref(), Some(reasons.as_str()));
+        assert_eq!(qa_verdict.as_deref(), Some("error"));
+
+        // The query Retry uses for the gates of a PR finds it.
+        let found: Option<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT t.id FROM worker_tasks t
+              WHERE t.repo_id = ?1 AND t.status = 'failed' AND {}
+                AND t.issue_number = 50",
+            worker_task::PR_GATE_KINDS_SQL
+        )))
+        .bind(repo.id)
+        .fetch_optional(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(found, Some(task.id));
     }
 
     #[tokio::test]
@@ -8088,5 +8201,154 @@ mod tests {
             .find(|r| r.kind == "comment_pr")
             .expect("summary row exists");
         assert_eq!(summary.status, agent_action::STATUS_FAILED);
+    }
+
+    // ---- #835: an unreadable `.vk/actions.json` must not fail the task ----
+
+    /// Task + workspace + repo wired so `hook_agent_actions` resolves the
+    /// workspace root `<tmp>` and the worktree `<tmp>/<repo name>`.
+    async fn ingest_fixture(db: &DBService) -> (WorkerTask, Workspace, PathBuf, PathBuf, TempDir) {
+        let root = TempDir::new().expect("tempdir");
+        let (repo, _repo_tmp) = insert_repo(db, "ingest-repo").await;
+        let worker = insert_worker(db, "Dev").await;
+        let workspace = insert_workspace(db).await;
+        Workspace::update_container_ref(&db.pool, workspace.id, root.path().to_str().unwrap())
+            .await
+            .unwrap();
+        WorkspaceRepo::create_many(
+            &db.pool,
+            workspace.id,
+            &[db::models::workspace_repo::CreateWorkspaceRepo {
+                repo_id: repo.id,
+                target_branch: "main".to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+        let task = WorkerTask::append(
+            &db.pool,
+            worker.id,
+            &CreateWorkerTask {
+                repo_id: repo.id,
+                title: "address comments".to_string(),
+                prompt: "p".to_string(),
+                issue_number: None,
+                skills: Vec::new(),
+                issue_labels: Vec::new(),
+                source: worker_task::SOURCE_KANBAN.to_string(),
+                territory_globs: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        Worker::attach_workspace(&db.pool, worker.id, workspace.id)
+            .await
+            .unwrap();
+        WorkerTask::set_workspace_id(&db.pool, task.id, workspace.id)
+            .await
+            .unwrap();
+        WorkerTask::set_status(&db.pool, task.id, worker_task::STATUS_IN_PROGRESS)
+            .await
+            .unwrap();
+        let worktree = root.path().join(&repo.name);
+        std::fs::create_dir_all(&worktree).unwrap();
+        (task, workspace, root.path().to_path_buf(), worktree, root)
+    }
+
+    /// Reads the (new, nullable) `worker_tasks.ingest_error` column by name so
+    /// the test compiles before the model field exists.
+    async fn ingest_error_of(db: &DBService, task_id: Uuid) -> Option<String> {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT ingest_error FROM worker_tasks WHERE id = ?1",
+        )
+        .bind(task_id)
+        .fetch_one(&db.pool)
+        .await
+        .expect("worker_tasks.ingest_error column must exist")
+    }
+
+    fn write_actions(dir: &std::path::Path, body: &str) {
+        std::fs::create_dir_all(dir.join(".vk")).unwrap();
+        std::fs::write(dir.join(".vk/actions.json"), body).unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalid_actions_json_does_not_fail_task_and_records_error() {
+        let db = setup_test_db().await;
+        let (task, ws, _root, worktree, _keep) = ingest_fixture(&db).await;
+        write_actions(&worktree, r#"{"actions": "NOT_A_LIST_MARKER_835"}"#);
+        let cfg = Arc::new(RwLock::new(Config::default()));
+
+        let proceed = hook_agent_actions(&cfg, &db, ws.id, task.id).await.unwrap();
+
+        assert!(proceed, "flow must continue as if no actions were declared");
+        let t = WorkerTask::find_by_id(&db.pool, task.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(t.status, worker_task::STATUS_FAILED);
+        assert!(t.failure_reason.is_none(), "failure_reason must stay empty");
+        let recorded = ingest_error_of(&db, task.id).await.expect("error recorded");
+        assert!(recorded.contains("inválido"), "reason missing: {recorded}");
+        assert!(recorded.contains("Contenido declarado"), "{recorded}");
+        assert!(
+            recorded.contains("NOT_A_LIST_MARKER_835"),
+            "excerpt missing: {recorded}"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_actions_json_in_workspace_root_fallback_is_also_tolerated() {
+        let db = setup_test_db().await;
+        let (task, ws, root, _worktree, _keep) = ingest_fixture(&db).await;
+        write_actions(&root, "{ not json FALLBACK_MARKER_835");
+        let cfg = Arc::new(RwLock::new(Config::default()));
+
+        assert!(hook_agent_actions(&cfg, &db, ws.id, task.id).await.unwrap());
+
+        let t = WorkerTask::find_by_id(&db.pool, task.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(t.status, worker_task::STATUS_FAILED);
+        let recorded = ingest_error_of(&db, task.id).await.expect("error recorded");
+        assert!(recorded.contains("FALLBACK_MARKER_835"), "{recorded}");
+    }
+
+    #[tokio::test]
+    async fn reingest_replaces_recorded_error_instead_of_accumulating() {
+        let db = setup_test_db().await;
+        let (task, ws, _root, worktree, _keep) = ingest_fixture(&db).await;
+        let cfg = Arc::new(RwLock::new(Config::default()));
+
+        write_actions(&worktree, r#"{"actions": "FIRST_MARKER_835"}"#);
+        assert!(hook_agent_actions(&cfg, &db, ws.id, task.id).await.unwrap());
+        write_actions(&worktree, r#"{"actions": "SECOND_MARKER_835"}"#);
+        assert!(hook_agent_actions(&cfg, &db, ws.id, task.id).await.unwrap());
+
+        let recorded = ingest_error_of(&db, task.id).await.expect("error recorded");
+        assert!(recorded.contains("SECOND_MARKER_835"), "{recorded}");
+        assert!(
+            !recorded.contains("FIRST_MARKER_835"),
+            "must replace, not append: {recorded}"
+        );
+    }
+
+    #[tokio::test]
+    async fn successful_reingest_clears_previously_recorded_error() {
+        let db = setup_test_db().await;
+        let (task, ws, _root, worktree, _keep) = ingest_fixture(&db).await;
+        let cfg = Arc::new(RwLock::new(Config::default()));
+
+        write_actions(&worktree, r#"{"actions": "BROKEN_835"}"#);
+        assert!(hook_agent_actions(&cfg, &db, ws.id, task.id).await.unwrap());
+        assert!(ingest_error_of(&db, task.id).await.is_some());
+
+        std::fs::remove_file(worktree.join(".vk/actions.json")).unwrap();
+        assert!(hook_agent_actions(&cfg, &db, ws.id, task.id).await.unwrap());
+        assert!(
+            ingest_error_of(&db, task.id).await.is_none(),
+            "stale error must be cleared"
+        );
     }
 }

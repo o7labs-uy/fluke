@@ -420,6 +420,15 @@ impl IntoResponse for ApiError {
                     ),
                 )
             }
+            ApiError::GitService(GitServiceError::GitCLI(git::GitCliError::RepoFolderMissing(
+                path,
+            ))) => ErrorInfo::conflict(
+                "RepoFolderMissing",
+                format!(
+                    "The repository folder '{}' no longer exists. Move it back or add the repository again from its new location.",
+                    path.display()
+                ),
+            ),
             ApiError::GitService(e) => ErrorInfo::with_status(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "GitServiceError",
@@ -569,6 +578,14 @@ impl From<RepoServiceError> for ApiError {
                 ApiError::BadRequest(format!("Path is not a git repository: {}", path.display()))
             }
             RepoServiceError::NotFound => ApiError::BadRequest("Repository not found".to_string()),
+            RepoServiceError::FolderStillExists(path) => ApiError::Conflict(format!(
+                "The repository folder still exists: {}",
+                path.display()
+            )),
+            RepoServiceError::PathAlreadyRegistered { path, name } => ApiError::Conflict(format!(
+                "{} is already registered as '{name}'. Remove that repository first.",
+                path.display()
+            )),
             RepoServiceError::DirectoryAlreadyExists(path) => {
                 ApiError::BadRequest(format!("Directory already exists: {}", path.display()))
             }

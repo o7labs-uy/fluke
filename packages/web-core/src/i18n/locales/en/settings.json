@@ -522,7 +522,13 @@
           "helper": "A friendly name for this repository."
         },
         "path": {
-          "label": "Repository Path"
+          "label": "Repository Path",
+          "missingBadge": "folder missing",
+          "missing": "This folder no longer exists. If you moved the repository, choose its new location: its missions and history are kept.",
+          "relocate": "Choose new folder",
+          "dialogTitle": "Select the new folder",
+          "dialogDescription": "Choose the folder where this git repository is now.",
+          "error": "Failed to change the repository folder"
         },
         "defaultWorkingDir": {
           "label": "Default Working Directory",

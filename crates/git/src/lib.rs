@@ -67,6 +67,14 @@ impl GitServiceError {
     pub fn is_ref_exists(&self) -> bool {
         matches!(self, GitServiceError::Git(e) if e.code() == git2::ErrorCode::Exists)
     }
+
+    /// True when the repo's folder is gone: retrying can't help.
+    pub fn is_repo_folder_missing(&self) -> bool {
+        matches!(
+            self,
+            GitServiceError::GitCLI(GitCliError::RepoFolderMissing(_))
+        )
+    }
 }
 
 /// Service for managing Git operations in task execution workflows
@@ -392,6 +400,9 @@ impl GitService {
 
     /// Open the repository
     pub(crate) fn open_repo(&self, repo_path: &Path) -> Result<Repository, GitServiceError> {
+        if !repo_path.exists() {
+            return Err(GitCliError::RepoFolderMissing(repo_path.to_path_buf()).into());
+        }
         Repository::open(repo_path).map_err(GitServiceError::from)
     }
 
@@ -1336,6 +1347,12 @@ impl GitService {
         git.worktree_remove(repo_path, worktree_path, force)
             .map_err(|e| GitServiceError::InvalidRepository(e.to_string()))?;
         Ok(())
+    }
+
+    /// Reconnect linked worktrees after the main repo folder was moved, so
+    /// they keep working (and keep their uncommitted changes).
+    pub fn repair_worktrees(&self, repo_path: &Path) -> Result<(), GitServiceError> {
+        Ok(GitCli::new().worktree_repair(repo_path)?)
     }
 
     /// Move a worktree to a new location

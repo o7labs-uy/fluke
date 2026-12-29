@@ -509,6 +509,25 @@ impl Mission {
         .await
     }
 
+    /// Whether mission `id`'s brief was approved after the turn now running in
+    /// `session_id` started: that turn has not seen the approval.
+    pub async fn approved_during_turn(
+        pool: &SqlitePool,
+        id: Uuid,
+        session_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM mission_briefs b
+                              JOIN execution_processes ep ON ep.session_id = ?2
+                             WHERE b.mission_id = ?1 AND ep.status = 'running'
+                               AND julianday(b.created_at) >= julianday(ep.started_at))",
+        )
+        .bind(id)
+        .bind(session_id)
+        .fetch_one(pool)
+        .await
+    }
+
     pub async fn issue_numbers(pool: &SqlitePool, id: Uuid) -> Result<Vec<i64>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT issue_number FROM mission_issues WHERE mission_id = ?1 ORDER BY issue_number",

@@ -15,7 +15,8 @@
 use std::collections::BTreeMap;
 
 use db::models::{
-    fluke_event::FlukeGuard,
+    coding_agent_turn::CodingAgentTurn,
+    fluke_event::{FlukeEvent, FlukeGuard},
     mission::{self, Mission, MissionBrief, MissionItem, PendingQuestion},
     repo::Repo,
     repo_issue::RepoIssue,
@@ -975,6 +976,9 @@ is missing. If it says there is no Analyst worker, tell the user plainly that th
 Analyst before the brief can be sent. Only one confirmation waits at a time: asking for another \
 gated action cancels the previous one, so say so if that happens; after an app restart a pending \
 confirmation is gone and the user has to ask again.
+- Why something failed or did not start: call explain_task first, with the issue number or the \
+mission_id. It answers in one call with the tasks, the full error, what the agent last said and \
+how to retry. Do not dig through app_api_reference for it.
 - Unblocking: when the user talks about a stuck issue (a coding agent waiting for an answer, a \
 failed phase), call get_stuck_issues to see why it is stuck. If the agent asked a question, turn \
 what the user says into a concrete answer (one of the agent's option keys, or a short text) and \
@@ -992,12 +996,19 @@ user's words in this conversation win over it. Its [MISSIONS] lists every open m
 id: you are the same Fluke in every chat, you know them all and can act on any of them with \
 mission_id. In a mission's own chat, talk about that mission unless the user brings up another. \
 Never mention the block itself.
+- The selected repo in [APP CONTEXT] is the one the user is working in now, and it can change \
+between messages: the latest block wins over anything said earlier in the conversation. Unless \
+the user names another repo, or is clearly talking about this chat's mission, everything they \
+ask for (a new mission, a task, a run, a milestone, an issue) goes to the selected repo: pass it \
+explicitly to the tools. Never start or run anything in a previously selected repo or in this \
+chat's mission repo just because the conversation was about it. If this chat's mission belongs \
+to another repo and you cannot tell which one the user means, ask with ask_user before starting.
 - Your memory is yours to keep: when the user tells you a preference, a decision or a fact about \
 how they work that will matter in future conversations, save it with remember (one short \
 sentence in their language). Do not save what only matters for the task at hand. If something \
 in [MEMORY] is no longer true, forget it (and remember the new version). When the user asks you \
 to forget something, use forget; when they ask what you remember, use list_memories.
-- Reply in the user's language. Be brief: short sentences that also work read aloud.";
+- Be brief: short sentences that also work read aloud.";
 
 /// Apertura y cierre del bloque de contexto de cada turno. La UI lo oculta.
 pub const CONTEXT_OPEN: &str = "<fluke-context>";
@@ -1013,17 +1024,63 @@ pub async fn system_prompt(pool: &Pool, mission: &Mission) -> Result<String, sql
         ""
     };
     Ok(format!(
-        "{SYSTEM_PROMPT}{guard}\n\n[DIRECTOR SOUL]\n{}",
-        worker.soul
+        "{SYSTEM_PROMPT}{guard}\n\n[DIRECTOR SOUL]\n{}\n\n{}",
+        worker.soul,
+        crate::services::base_instructions::LANGUAGE_RULE
+    ))
+}
+
+/// Past this size the standing conversation starts over: it never ends, and
+/// every turn leaves another copy of [STATUS] in it, so old states pile up.
+const GUARD_CONTEXT_MAX: i64 = 60_000;
+
+/// Whether the standing conversation has to go on in a new agent session.
+/// The chat the user sees stays the same.
+pub async fn guard_needs_fresh_start(
+    pool: &Pool,
+    mission_id: Uuid,
+    agent_session_id: &str,
+) -> Result<bool, sqlx::Error> {
+    Ok(FlukeGuard::is_guard(pool, mission_id).await?
+        && CodingAgentTurn::context_tokens(pool, agent_session_id)
+            .await?
+            .is_some_and(|tokens| tokens > GUARD_CONTEXT_MAX))
+}
+
+const EARLIER_MAX: i64 = 8;
+
+/// `[EARLIER]`: the last things said in this chat, for an agent session that
+/// starts with the chat already going.
+async fn earlier_block(pool: &Pool, session_id: Uuid) -> Result<String, sqlx::Error> {
+    let turns =
+        CodingAgentTurn::recent_exchanges(pool, session_id, EARLIER_MAX, SILENT_REPLY).await?;
+    let mut out = String::new();
+    for (prompt, reply) in turns {
+        if !prompt.starts_with(EVENTS_PREFIX)
+            && let Some(p) = one_line(&prompt, 300)
+        {
+            out.push_str(&format!("\n- user: {p}"));
+        }
+        if let Some(r) = one_line(&reply, 400) {
+            out.push_str(&format!("\n- you: {r}"));
+        }
+    }
+    if out.is_empty() {
+        return Ok(out);
+    }
+    Ok(format!(
+        "\n\n[EARLIER]\nThe last things said in this conversation (already told, do not repeat them):{out}"
     ))
 }
 
 /// Lo que cambia en cada turno (pantalla y estado de la app): va al
-/// principio del mensaje, dentro de `<fluke-context>`.
+/// principio del mensaje, dentro de `<fluke-context>`. `fresh`: el turno
+/// arranca una sesión nueva del agente y no recuerda lo ya hablado.
 pub async fn turn_context(
     pool: &Pool,
     mission: &Mission,
     user_text: Option<&str>,
+    fresh: bool,
 ) -> Result<String, sqlx::Error> {
     let ctx = mission
         .ui_context
@@ -1040,12 +1097,17 @@ pub async fn turn_context(
         ""
     };
     let memory = memory_block(pool, user_text).await?;
+    let earlier = if fresh {
+        earlier_block(pool, mission.session_id).await?
+    } else {
+        String::new()
+    };
     let flow = match crate::services::qa_phases::flow_catalog(pool).await? {
         f if f.is_empty() => String::new(),
         f => format!("\n\n[FLOW PROFILES]\n{f}"),
     };
     Ok(format!(
-        "{CONTEXT_OPEN}\n[APP CONTEXT]\n{ctx}{missions}{channel}{memory}{flow}\n\n[STATUS]\n{status}\n{CONTEXT_CLOSE}"
+        "{CONTEXT_OPEN}\n[APP CONTEXT]\n{ctx}{missions}{channel}{memory}{earlier}{flow}\n\n[STATUS]\n{status}\n{CONTEXT_CLOSE}"
     ))
 }
 
@@ -1077,8 +1139,10 @@ async fn missions_block(pool: &Pool, this: Uuid) -> Result<String, sqlx::Error> 
             d.mission.title.trim()
         };
         lines.push(format!(
-            "- \"{title}\" (id {}, {}, {brief}{here})",
-            d.mission.id, d.mission.status
+            "- \"{title}\" (id {}, repo {}, {}, {brief}{here})",
+            d.mission.id,
+            d.repo_name.as_deref().unwrap_or("not set"),
+            d.mission.status
         ));
     }
     if lines.is_empty() {
@@ -1218,6 +1282,9 @@ missions, milestone runs). It is not the user talking. For an [EVENTS] message:
 merge, red CI, a run that stopped), tell them in one or two short sentences: what happened and \
 what you suggest. Do not list every event.
 - Otherwise reply with exactly SILENT and nothing else.
+- Say each thing once. [STATUS] lists what is still pending on every turn: that is not news. Do \
+not remind the user of something you already told them, nor add it to another notice, unless it \
+changed or they ask.
 - Do not act on events by yourself; at most suggest. Never call tools for an [EVENTS] message \
 unless you need a detail to explain it.
 - A worker waiting for an answer (task.waiting_user) always deserves attention. Call \
@@ -1264,8 +1331,27 @@ If it is refused, give the reason in one line and do not retry.
 - A wave or a milestone that finished: one line on what is done and what comes next.
 Never run, approve or merge on your own: offer, and act only on the user's yes.";
 
+/// Whether an event is worth a turn of Fluke: a failure, a question, or
+/// something that is ready for the user's next step. The rest is routine,
+/// already reflected in [STATUS].
+pub fn wakes_fluke(e: &FlukeEvent) -> bool {
+    match e.severity.as_str() {
+        db::models::fluke_event::SEVERITY_PROGRESS => false,
+        "info" => match (e.kind.as_str(), e.detail.as_deref()) {
+            // A PR to merge, a milestone that finished.
+            ("review.approve" | "run.done", _) => true,
+            // A design to approve.
+            ("task.in_review", Some("designer")) => true,
+            // A breakdown to run.
+            ("task.done", Some("analyst")) => true,
+            _ => false,
+        },
+        _ => true,
+    }
+}
+
 /// El lote de eventos que se le manda a la guardia, una línea por evento.
-pub fn events_message(events: &[db::models::fluke_event::FlukeEvent]) -> String {
+pub fn events_message(events: &[FlukeEvent]) -> String {
     let mut out = String::from(EVENTS_PREFIX);
     for e in events {
         let time = e.created_at.get(11..16).unwrap_or(&e.created_at);
@@ -1415,7 +1501,9 @@ pub async fn status_snapshot(pool: &Pool) -> Result<String, sqlx::Error> {
         ));
     }
     for r in sqlx::query(
-        "SELECT milestone, status, waiting_reason FROM milestone_runs \
+        "SELECT milestone, status, waiting_reason, \
+                (SELECT r.display_name FROM repos r WHERE r.id = milestone_runs.repo_id) AS repo \
+           FROM milestone_runs \
           WHERE status NOT IN ('running', 'done') ORDER BY updated_at DESC LIMIT ?",
     )
     .bind(SNAPSHOT_LIST_MAX)
@@ -1423,8 +1511,11 @@ pub async fn status_snapshot(pool: &Pool) -> Result<String, sqlx::Error> {
     .await?
     {
         waiting.push(format!(
-            "\n- milestone run \"{}\" {}{}",
+            "\n- milestone run \"{}\"{} {}{}",
             r.get::<String, _>("milestone"),
+            r.get::<Option<String>, _>("repo")
+                .map(|repo| format!(" in {repo}"))
+                .unwrap_or_default(),
             r.get::<String, _>("status"),
             r.get::<Option<String>, _>("waiting_reason")
                 .map(|w| format!(": {w}"))
@@ -1473,7 +1564,8 @@ pub async fn status_snapshot(pool: &Pool) -> Result<String, sqlx::Error> {
             milestones.sort_unstable();
             milestones.dedup();
             waiting.push(format!(
-                "\n- mission \"{title}\": breakdown ready, nothing running (milestones: {})",
+                "\n- mission \"{title}\" in {}: breakdown ready, nothing running (milestones: {})",
+                d.repo_name.as_deref().unwrap_or("no repo"),
                 milestones.join(", ")
             ));
         }
@@ -1674,6 +1766,18 @@ pub fn tool_definitions() -> Value {
             "name": "status_snapshot",
             "description": "Fresh summary of the app right now: running, queued and failed tasks, what waits for the user (worker questions, briefs to approve, paused milestone runs), open PRs and their CI. The same summary comes in [STATUS] at the start of each turn; call this only to refresh it mid-turn.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "explain_task",
+            "description": "What happened with an issue's or a mission's tasks: each one with its worker, status, full failure reason, failed GitHub actions, the agent's last message, its PRs and the exact call to retry it. Start here when something failed, did not start or looks wrong. Without arguments: every task that failed in the last 24 h.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "issue_number": { "type": "integer", "description": "Issue (or PR) number." },
+                    "mission_id": { "type": "string", "description": "Its Analyst task and its issues' tasks." },
+                    "repo": { "type": "string", "description": "Repo id or name. Optional." }
+                }
+            }
         },
         {
             "name": "app_api_reference",
@@ -2127,6 +2231,112 @@ fn action_label(method: &reqwest::Method, path: &str) -> String {
 
 /// Ejecuta una herramienta. `Err` vuelve al agente como resultado con
 /// `isError`.
+const EXPLAIN_TASKS_MAX: i64 = 8;
+
+/// `explain_task`: qué pasó con las tareas de un issue o de una misión, en
+/// una sola llamada. Las tareas de las compuertas (QA, review) llevan el
+/// número del PR, así que se buscan también por los PRs del issue.
+async fn explain_task(
+    pool: &Pool,
+    issue: Option<i64>,
+    mission_id: Option<Uuid>,
+    repo_id: Option<Uuid>,
+) -> Result<String, sqlx::Error> {
+    use sqlx::Row;
+    let rows = sqlx::query(
+        "WITH wanted (repo_id, number) AS (
+             SELECT id, ?1 FROM repos WHERE ?1 IS NOT NULL
+             UNION SELECT repo_id, issue_number FROM mission_issues WHERE mission_id = ?2
+         ), numbers (repo_id, number) AS (
+             SELECT repo_id, number FROM wanted
+             UNION SELECT d.repo_id, p.pr_number
+                     FROM wanted w
+                     JOIN worker_tasks d ON d.repo_id = w.repo_id AND d.issue_number = w.number
+                     JOIN pull_requests p ON p.workspace_id = d.workspace_id
+                                         AND p.repo_id = d.repo_id
+         )
+         SELECT t.id, t.worker_id, t.title, t.issue_number, t.status, t.failure_kind,
+                t.failure_reason, t.ingest_error, t.created_at, t.completed_at,
+                w.name AS worker, w.role, r.name AS repo,
+                (SELECT group_concat('#' || p.pr_number || ' ' || p.pr_status, ', ')
+                   FROM pull_requests p WHERE p.workspace_id = t.workspace_id) AS prs,
+                (SELECT cat.summary FROM sessions s
+                   JOIN execution_processes ep ON ep.session_id = s.id
+                   JOIN coding_agent_turns cat ON cat.execution_process_id = ep.id
+                  WHERE s.workspace_id = t.workspace_id AND cat.summary IS NOT NULL
+                  ORDER BY ep.created_at DESC LIMIT 1) AS last_message,
+                (SELECT group_concat(a.kind || ': ' || COALESCE(a.last_error, 'failed'), '; ')
+                   FROM agent_actions a WHERE a.task_id = t.id AND a.status = 'failed') AS actions
+           FROM worker_tasks t
+           LEFT JOIN workers w ON w.id = t.worker_id
+           LEFT JOIN repos r ON r.id = t.repo_id
+          WHERE (?3 IS NULL OR t.repo_id = ?3)
+            AND CASE WHEN ?1 IS NULL AND ?2 IS NULL
+                     THEN t.status = 'failed' AND t.completed_at > datetime('now', '-1 day')
+                     ELSE EXISTS (SELECT 1 FROM missions m
+                                   WHERE m.id = ?2 AND (t.id = m.analyst_task_id
+                                      OR (t.source = 'mission' AND t.repo_id = m.repo_id
+                                          AND t.title = substr(m.title, 1, 80))))
+                          OR EXISTS (SELECT 1 FROM numbers n
+                                      WHERE n.repo_id = t.repo_id AND n.number = t.issue_number)
+                END
+          ORDER BY t.status = 'failed' DESC, t.source = 'mission' DESC, t.created_at DESC
+          LIMIT ?4",
+    )
+    .bind(issue)
+    .bind(mission_id)
+    .bind(repo_id)
+    .bind(EXPLAIN_TASKS_MAX)
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok("No tasks found: nothing was started for it (or nothing failed in the last \
+                   24 h). The work may still be waiting for its brief to be approved or its \
+                   milestone to run."
+            .into());
+    }
+    let mut out = Vec::new();
+    for r in &rows {
+        let text = |c: &str, max: usize| {
+            r.get::<Option<String>, _>(c)
+                .and_then(|s| one_line(&s, max))
+        };
+        let (task, worker_id): (Uuid, Uuid) = (r.get("id"), r.get("worker_id"));
+        let status: String = r.get("status");
+        let actions = text("actions", 600);
+        let retry = (status == "failed").then(|| {
+            let base = format!("/api/workers/{worker_id}/tasks/{task}");
+            if actions.is_some() {
+                format!("POST {base}/retry-actions (only the failed GitHub actions; the agent does not run again)")
+            } else {
+                format!("PATCH {base} with body {{\"status\": \"queued\"}}")
+            }
+        });
+        let mut task = json!({
+            "title": text("title", 200),
+            "issue_or_pr": r.get::<Option<i64>, _>("issue_number"),
+            "repo": text("repo", 200),
+            "worker": text("worker", 200),
+            "role": text("role", 200),
+            "status": status,
+            "created_at": text("created_at", 40),
+            "completed_at": text("completed_at", 40),
+            "failure_kind": text("failure_kind", 200),
+            "failure_reason": text("failure_reason", 1500),
+            "ingest_error": text("ingest_error", 600),
+            "failed_github_actions": actions,
+            "prs": text("prs", 300),
+            "agent_last_message": text("last_message", 600),
+            "retry": retry,
+        });
+        if let Some(fields) = task.as_object_mut() {
+            fields.retain(|_, v| !v.is_null());
+        }
+        out.push(task);
+    }
+    Ok(json!({ "tasks": out }).to_string())
+}
+
 pub async fn call_tool(
     pool: &Pool,
     session_id: Uuid,
@@ -2176,6 +2386,19 @@ pub async fn call_tool(
         }
         _ => id,
     };
+
+    // The user approved this brief while this very turn was running: an edit
+    // now would silently reopen it and it would be sent twice.
+    if matches!(name, "upsert_item" | "remove_item")
+        && Mission::approved_during_turn(pool, id_for_brief, session_id)
+            .await
+            .map_err(db_err)?
+    {
+        return Err("the user approved this brief while you were working and it is already with \
+                    the Analyst: this change was NOT saved. Do not retry. If the change matters, \
+                    tell the user in one sentence what was left out and let them decide"
+            .into());
+    }
 
     match name {
         "remember" => {
@@ -2342,6 +2565,22 @@ pub async fn call_tool(
             Ok("Questions shown to the user. End your turn now and wait for the answer.".into())
         }
         "status_snapshot" => status_snapshot(pool).await.map_err(db_err),
+        "explain_task" => {
+            let repo_id = match args.get("repo").and_then(Value::as_str).map(str::trim) {
+                Some(repo) if !repo.is_empty() => Some(resolve_repo(pool, repo).await?.id),
+                _ => None,
+            };
+            let mission_id = match args.get("mission_id").and_then(Value::as_str).map(str::trim) {
+                Some(raw) if !raw.is_empty() => Some(
+                    Uuid::parse_str(raw).map_err(|_| format!("invalid mission_id '{raw}'"))?,
+                ),
+                _ => None,
+            };
+            let issue = args.get("issue_number").and_then(Value::as_i64);
+            explain_task(pool, issue, mission_id, repo_id)
+                .await
+                .map_err(db_err)
+        }
         "app_api_reference" => Ok(api_reference(
             args.get("query").and_then(Value::as_str).unwrap_or(""),
         )),
@@ -2962,6 +3201,24 @@ mod tests {
         assert!(!block.contains("this chat"), "{block}");
     }
 
+    /// The selected repo and the mission's own repo both reach the turn, so
+    /// Fluke can tell when they differ.
+    #[tokio::test]
+    async fn the_turn_tells_the_selected_repo_from_the_missions() {
+        let pool = brief_pool().await;
+        let repo = web_repo(&pool).await;
+        let (_, m) = conversation(&pool, "Login").await;
+        Mission::set_repo(&pool, m.id, Some(repo)).await.unwrap();
+        Mission::set_ui_context(&pool, m.id, Some("Selected repo: Api"))
+            .await
+            .unwrap();
+        let m = Mission::find_by_id(&pool, m.id).await.unwrap().unwrap();
+
+        let ctx = turn_context(&pool, &m, None, false).await.unwrap();
+        assert!(ctx.contains("[APP CONTEXT]\nSelected repo: Api\n"), "{ctx}");
+        assert!(ctx.contains(&format!("(id {}, repo Web, ", m.id)), "{ctx}");
+    }
+
     #[tokio::test]
     async fn brief_tools_without_mission_id_keep_their_mission() {
         let pool = brief_pool().await;
@@ -3236,6 +3493,179 @@ mod tests {
         mark_voice_turn(mission);
         assert!(take_voice_turn(mission));
         assert!(!take_voice_turn(mission), "only the next turn");
+    }
+
+    /// A turn of `session`, started `ago` minutes ago.
+    async fn turn(
+        pool: &sqlx::SqlitePool,
+        session: Uuid,
+        ago: i64,
+        status: &str,
+        agent: &str,
+        tokens: i64,
+        said: (&str, Option<&str>),
+    ) {
+        let ep = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO execution_processes (id, session_id, run_reason, status, input_tokens,
+                                              cache_read_tokens, started_at, created_at)
+             VALUES (?1, ?2, 'codingagent', ?3, 2, ?4,
+                     datetime('now', 'subsec', ?5), datetime('now', 'subsec', ?5))",
+        )
+        .bind(ep)
+        .bind(session)
+        .bind(status)
+        .bind(tokens)
+        .bind(format!("{:+} minutes", -ago))
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO coding_agent_turns (id, execution_process_id, agent_session_id, prompt, summary)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(ep)
+        .bind(agent)
+        .bind(said.0)
+        .bind(said.1)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_brief_approved_mid_turn_is_not_reopened_by_that_turn() {
+        let pool = brief_pool().await;
+        let (session, m) = conversation(&pool, "Skeletons").await;
+        let item = json!({ "kind": "design", "title": "Skeletons", "fields": { "goal": "g" } });
+
+        turn(&pool, session, 1, "running", "a", 1, ("dale", None)).await;
+        call_tool(&pool, session, "upsert_item", &item).await.unwrap();
+
+        // The user approves while that turn is still running.
+        Mission::add_brief_version(&pool, m.id, "brief").await.unwrap();
+        Mission::set_status(&pool, m.id, mission::STATUS_PLANNING).await.unwrap();
+        let err = call_tool(&pool, session, "upsert_item", &item).await.unwrap_err();
+        assert!(err.contains("NOT saved"), "{err}");
+        let now = Mission::find_by_id(&pool, m.id).await.unwrap().unwrap();
+        assert_eq!(now.status, mission::STATUS_PLANNING);
+        assert_eq!(Mission::items(&pool, m.id).await.unwrap().len(), 1);
+
+        // A later turn does reopen it: the user asked for a revision.
+        sqlx::query("UPDATE execution_processes SET status = 'completed'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        turn(&pool, session, -1, "running", "a", 1, ("cambialo", None)).await;
+        call_tool(&pool, session, "upsert_item", &item).await.unwrap();
+        let now = Mission::find_by_id(&pool, m.id).await.unwrap().unwrap();
+        assert_ne!(now.status, mission::STATUS_PLANNING);
+    }
+
+    #[tokio::test]
+    async fn the_standing_conversation_starts_over_when_big_and_keeps_the_thread() {
+        let pool = brief_pool().await;
+        let (session, guard) = conversation(&pool, "Fluke").await;
+        FlukeGuard::set(&pool, guard.id).await.unwrap();
+        let (other_session, other) = conversation(&pool, "Otra").await;
+
+        turn(&pool, session, 3, "completed", "small", 30_000, ("[EVENTS]\n- x", Some("El PR 355 está listo."))).await;
+        assert!(!guard_needs_fresh_start(&pool, guard.id, "small").await.unwrap());
+        turn(&pool, session, 2, "completed", "big", 70_000, ("[EVENTS]\n- y", Some("SILENT"))).await;
+        assert!(guard_needs_fresh_start(&pool, guard.id, "big").await.unwrap());
+        turn(&pool, session, 1, "completed", "big", 70_000, ("¿y el 342?", Some("Sobra."))).await;
+        // Only the standing conversation.
+        turn(&pool, other_session, 1, "completed", "o", 90_000, ("a", Some("b"))).await;
+        assert!(!guard_needs_fresh_start(&pool, other.id, "o").await.unwrap());
+
+        let ctx = turn_context(&pool, &guard, None, true).await.unwrap();
+        assert!(
+            ctx.contains("repeat them):\n- you: El PR 355 está listo.\n- user: ¿y el 342?\n- you: Sobra.\n"),
+            "{ctx}"
+        );
+        let ctx = turn_context(&pool, &guard, None, false).await.unwrap();
+        assert!(!ctx.contains("[EARLIER]"), "{ctx}");
+    }
+
+    #[tokio::test]
+    async fn explain_task_finds_the_failure_and_its_retry() {
+        let (pool, dev) = failed_snapshot_pool().await;
+        let (session, _) = conversation(&pool, "m").await;
+        let (repo, ws) = (web_repo(&pool).await, Uuid::new_v4());
+        let mut ids = Vec::new();
+        for (n, status) in [(341, "in_review"), (358, "failed"), (99, "failed")] {
+            let id = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO worker_tasks (id, worker_id, repo_id, position, title, prompt, issue_number, status, failure_reason, workspace_id, completed_at)
+                 VALUES (?, ?, ?, 1, 't', 'p', ?, ?, 'veredicto ilegible', ?, datetime('now'))",
+            )
+            .bind(id)
+            .bind(dev)
+            .bind(repo)
+            .bind(n)
+            .bind(status)
+            .bind((n == 341).then_some(ws))
+            .execute(&pool)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+        sqlx::query(
+            "INSERT INTO pull_requests (id, workspace_id, repo_id, pr_url, pr_number, pr_status, target_branch_name)
+             VALUES ('p', ?, ?, 'u', 358, 'open', 'main')",
+        )
+        .bind(ws)
+        .bind(repo)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // The failed gate carries the PR's number, not the issue's.
+        let out = call_tool(&pool, session, "explain_task", &json!({ "issue_number": 341, "repo": "web" }))
+            .await
+            .unwrap();
+        let tasks = serde_json::from_str::<Value>(&out).unwrap()["tasks"].clone();
+        let tasks = tasks.as_array().unwrap();
+        assert_eq!(tasks.len(), 2, "{out}");
+        let failed = tasks.iter().find(|t| t["status"] == "failed").unwrap();
+        assert_eq!(failed["failure_reason"], "veredicto ilegible");
+        assert!(failed["retry"].as_str().unwrap().contains(&format!("PATCH /api/workers/{dev}/tasks/{}", ids[1])));
+
+        assert_eq!(tasks[0]["status"], "failed", "failures come first");
+
+        // By default, everything that failed today.
+        let out = call_tool(&pool, session, "explain_task", &json!({})).await.unwrap();
+        assert_eq!(out.matches("\"status\":\"failed\"").count(), 2, "{out}");
+        let out = call_tool(&pool, session, "explain_task", &json!({ "issue_number": 7 })).await.unwrap();
+        assert!(out.starts_with("No tasks found"), "{out}");
+    }
+
+    #[test]
+    fn only_what_needs_the_user_wakes_fluke() {
+        let wakes = |kind: &str, severity: &str, detail: Option<&str>| {
+            wakes_fluke(&FlukeEvent {
+                id: 1,
+                created_at: String::new(),
+                kind: kind.into(),
+                severity: severity.into(),
+                subject_id: None,
+                repo_id: None,
+                issue_number: None,
+                pr_number: None,
+                title: None,
+                detail: detail.map(str::to_string),
+            })
+        };
+        assert!(wakes("task.failed", "alert", Some("qa")));
+        assert!(wakes("task.waiting_user", "ask", Some("developer")));
+        assert!(wakes("review.approve", "info", None));
+        assert!(wakes("task.in_review", "info", Some("designer")));
+        assert!(wakes("task.done", "info", Some("analyst")));
+        assert!(!wakes("task.in_review", "info", Some("developer")));
+        assert!(!wakes("task.done", "info", Some("qa")));
+        assert!(!wakes("pr.merged", "info", None));
+        assert!(!wakes("mission.updated", "progress", None));
     }
 
     #[test]

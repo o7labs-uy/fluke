@@ -8,6 +8,7 @@ import {
   type OAuthProvider,
 } from '@/shared/dialogs/global/OAuthDialog';
 import { usePostHog } from 'posthog-js/react';
+import { LoadingScreen } from '@/shared/components/LoadingScreen';
 import { useUserSystem } from '@/shared/hooks/useUserSystem';
 import { useTheme } from '@/shared/hooks/useTheme';
 import { OAuthSignInButton } from '@vibe/ui/components/OAuthButtons';
@@ -118,9 +119,7 @@ export function OnboardingSignInPage() {
   );
 
   const logoSrc =
-    resolveTheme(theme) === 'dark'
-      ? '/fluke-logo-dark.svg'
-      : '/fluke-logo.svg';
+    resolveTheme(theme) === 'dark' ? '/fluke-logo-dark.svg' : '/fluke-logo.svg';
 
   const isLoggedIn = loginStatus?.status === 'loggedin';
 
@@ -268,11 +267,7 @@ export function OnboardingSignInPage() {
   }, [loading, config, isCloudConfigured]);
 
   if (loading || !config) {
-    return (
-      <div className="h-screen bg-primary flex items-center justify-center">
-        <p className="text-low">Loading...</p>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   if (
@@ -283,11 +278,7 @@ export function OnboardingSignInPage() {
   }
 
   if (!isCloudConfigured) {
-    return (
-      <div className="h-screen bg-primary flex items-center justify-center">
-        <p className="text-low">Loading...</p>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   return (
@@ -302,11 +293,7 @@ export function OnboardingSignInPage() {
         <div className="rounded-sm border border-border bg-secondary p-double space-y-double">
           <header className="space-y-double text-center">
             <div className="flex justify-center">
-              <img
-                src={logoSrc}
-                alt="fluke"
-                className="h-8 w-auto logo"
-              />
+              <img src={logoSrc} alt="fluke" className="h-8 w-auto logo" />
             </div>
             {!isLoggedIn && (
               <p className="text-sm text-low">

@@ -503,7 +503,13 @@
           "helper": "此儲存庫的易讀名稱。"
         },
         "path": {
-          "label": "儲存庫路徑"
+          "label": "儲存庫路徑",
+          "missingBadge": "資料夾遺失",
+          "missing": "此資料夾已不存在。如果您移動了儲存庫，請選擇它的新位置：任務和歷史記錄會保留。",
+          "relocate": "選擇新資料夾",
+          "dialogTitle": "選擇新資料夾",
+          "dialogDescription": "選擇此 git 儲存庫目前所在的資料夾。",
+          "error": "變更儲存庫資料夾失敗"
         },
         "defaultWorkingDir": {
           "label": "預設工作目錄",
