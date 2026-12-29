@@ -53,6 +53,7 @@ use db::{
     DBService,
     models::{
         agent_action::{self, AgentAction},
+        change_request::ChangeRequest,
         coding_agent_turn::CodingAgentTurn,
         execution_process::{ExecutionProcess, ExecutionProcessRunReason, ExecutionProcessStatus},
         pull_request::PullRequest,
@@ -86,7 +87,7 @@ use uuid::Uuid;
 use workspace_manager::WorkspaceManager;
 
 use crate::services::{
-    agent_actions_drain, agent_actions_ingest,
+    agent_actions_drain, agent_actions_ingest, change_requests,
     config::Config,
     container::{ContainerError, ContainerService},
     design_artifacts, qa_phases, quick_action_prompts,
@@ -1497,8 +1498,7 @@ async fn hook_agent_actions(
             // the UI can show it, and carry on as if nothing was declared.
             let reason = format!("Ingest de agent_actions falló: {e}");
             warn!(task_id = %task_id, "{}", reason);
-            if let Err(db_err) = WorkerTask::set_ingest_error(pool, task_id, Some(&reason)).await
-            {
+            if let Err(db_err) = WorkerTask::set_ingest_error(pool, task_id, Some(&reason)).await {
                 warn!(task_id = %task_id, "no pude registrar el error de ingest: {db_err}");
             }
             return Ok(true);
@@ -1631,7 +1631,7 @@ pub async fn on_agent_finished(
     };
 
     if worker::is_implementer(&worker.role) {
-        return on_developer_agent_finished(
+        on_developer_agent_finished(
             config,
             db,
             container,
@@ -1640,7 +1640,8 @@ pub async fn on_agent_finished(
             succeeded,
             execution_id,
         )
-        .await;
+        .await?;
+        return change_requests::on_run_finished(db, container, workspace_id, succeeded).await;
     }
 
     let Some(task) = WorkerTask::find_by_workspace(pool, workspace_id).await? else {
@@ -2280,6 +2281,9 @@ async fn on_reviewer_agent_finished(
         );
     }
     WorkerTask::set_status(pool, task.id, worker_task::STATUS_DONE).await?;
+    if verdict.verdict == review_verdict::VERDICT_APPROVE {
+        ChangeRequest::mark_approved(pool, round.repo_id, round.pr_number, &round.head_sha).await?;
+    }
     let review_result = match verdict.verdict.as_str() {
         review_verdict::VERDICT_APPROVE => Some("approved"),
         review_verdict::VERDICT_REQUEST_CHANGES => Some("changes_requested"),
@@ -2827,7 +2831,7 @@ async fn fail_task_on_push_error(
 /// with nothing new git answers "Everything up-to-date" and still succeeds
 /// (PR #585, 24-sep: 90 "remediation completed" comments from runs without
 /// commits). The task is never marked failed either way.
-async fn push_follow_up_commits(
+pub(crate) async fn push_follow_up_commits(
     db: &DBService,
     container: &(impl ContainerService + Send + Sync),
     workspace_id: Uuid,
@@ -3873,6 +3877,14 @@ pub async fn dispatch_review_task(
 
     let pool = &db.pool;
 
+    if ChangeRequest::holds_pr(pool, repo_id, pr_number).await? {
+        debug!(
+            pr_number,
+            "The user is asking for changes on this PR — the review waits for them to send it"
+        );
+        return Ok(());
+    }
+
     let candidates = Worker::list_active_reviewers_lru(pool).await?;
     if candidates.is_empty() {
         debug!(
@@ -4084,6 +4096,10 @@ pub async fn dispatch_review_task(
     {
         task_prompt.push_str("\n\n");
         task_prompt.push_str(&territory_note);
+    }
+    if let Some(note) = change_requests::scope_note(pool, repo_id, pr_number, &head_sha).await? {
+        task_prompt.push_str("\n\n");
+        task_prompt.push_str(&note);
     }
 
     let task = WorkerTask::append(
@@ -4786,13 +4802,17 @@ pub(crate) async fn dispatch_remediation_follow_up(
     let Some(dev_task) = WorkerTask::find_by_workspace(pool, workspace_id).await? else {
         return Ok(false);
     };
-    // Skip if the workspace's task isn't the developer's in_review task: it
+    // Skip if the workspace's task isn't the developer's in_review task (or
+    // an approved one whose CI turned red after changes the user asked for): it
     // may be a legacy review_fix task's workspace still linked to the PR (on
     // a fleet that hasn't drained pre-#473 fix tasks), or the dev task may be
     // in_progress / terminal. In every case, fall back to the caller's
     // legacy path.
     if dev_task.worker_id != author_worker_id
-        || dev_task.status != worker_task::STATUS_IN_REVIEW
+        || !matches!(
+            dev_task.status.as_str(),
+            worker_task::STATUS_IN_REVIEW | worker_task::STATUS_APPROVED
+        )
         || WorkerTask::kind(pool, dev_task.id).await?.as_deref()
             == Some(worker_task::KIND_REVIEW_FIX)
     {
@@ -4842,7 +4862,7 @@ pub(crate) async fn dispatch_remediation_follow_up(
 /// conversation on `workspace`. Like a follow-up typed by the user, the
 /// repo's post script (cleanup script), if configured, is chained after it.
 /// `None` when the workspace has no resumable session or the start failed.
-async fn start_agent_follow_up(
+pub(crate) async fn start_agent_follow_up(
     db: &DBService,
     container: &(impl ContainerService + Send + Sync),
     workspace: &Workspace,
@@ -5132,6 +5152,14 @@ pub async fn dispatch_author_fix_task(
     }
 
     let pool = &db.pool;
+
+    if ChangeRequest::holds_pr(pool, repo_id, pr_number).await? {
+        debug!(
+            pr_number,
+            "The user is asking for changes on this PR — skipping the author fix"
+        );
+        return Ok(());
+    }
 
     // Sanity guard: a fix only makes sense after at least one review round
     // actually completed.

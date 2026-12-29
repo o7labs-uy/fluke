@@ -2226,6 +2226,13 @@ pub async fn re_request_review(
         return Err(ApiError::Conflict("max_review_rounds_reached".into()));
     }
 
+    // Asking for a review by hand also sends the user's own changes to it.
+    if let Some(workspace_id) = existing.workspace_id
+        && !services::services::change_requests::release(pool, workspace_id).await?
+    {
+        return Err(ApiError::Conflict("The agent is still working".into()));
+    }
+
     worker_orchestrator::dispatch_review_task(
         deployment.config(),
         deployment.db(),

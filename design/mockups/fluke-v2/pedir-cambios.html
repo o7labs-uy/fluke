@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pedir cambios en el issue</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Tokens y piezas de pantallas.html ("3 · Issue"). Lo nuevo: barra de estado, compositor, rondas pedidas por el usuario y diálogo de merge. */
+:root{--bg:#0b0e15;--rail:#0e121c;--band:#121725;--head:#161c2c;--col:#0f1420;--card:#1b2234;--line:#262e44;--fg:#e0e4ef;--muted:#8a93ab;--faint:#4a5268;--accent:#7b7cf5;--ready:#3fc79a;--gate:#f0a24a;--review:#c38df5;--sans:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans);padding:16px 16px 40px}
+button,textarea{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+code{font:12px var(--mono);background:var(--col);border:1px solid var(--line);padding:0 4px;border-radius:3px}
+.wrap{max-width:1240px;margin:0 auto;display:grid;gap:14px}
+.demo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;color:var(--muted)}
+.demo button{border:1px dashed var(--line);background:none;border-radius:6px;padding:5px 10px;color:var(--muted)}
+.demo button[aria-pressed=true]{color:var(--fg);border:1px solid var(--accent)}
+.app{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.topbar{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.crumb{color:var(--muted);font-size:13px}.sp{flex:1}
+.btn{border:1px solid var(--line);background:var(--head);border-radius:6px;padding:6px 12px;font-size:13px;white-space:nowrap}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#0b0e15;font-weight:600}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.content{padding:16px 18px;display:grid;gap:14px}
+h1{margin:0;font-size:18px;font-weight:600}
+.meta{display:flex;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:6px}
+.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--c);background:color-mix(in srgb,var(--c) 9%,var(--band));border-radius:10px;padding:12px 14px}
+.bar .dot{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
+.bar .txt{display:grid;gap:2px;flex:1 1 300px}.bar .txt span{font-size:12.5px;color:var(--muted)}
+.busy .dot{animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.busy .dot{animation:none}}
+.itabs{display:flex;gap:2px;border-bottom:1px solid var(--line)}
+.itabs button{background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:8px 14px;color:var(--muted);font-size:13.5px}
+.itabs button[aria-selected=true]{color:var(--fg);border-color:var(--accent)}
+.cnt{font:11px var(--mono);border:1px solid var(--line);border-radius:9px;padding:0 6px;margin-left:4px}
+.graphwrap{background:var(--band);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+.graph{display:flex;padding:20px;min-width:max-content;align-items:stretch}
+.ph{width:158px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;gap:5px;align-content:start}
+.ph .k{display:flex;justify-content:space-between;gap:6px;font:500 10.5px var(--mono);color:var(--muted);text-transform:uppercase}
+.ph b{font-size:13.5px;font-weight:600}.ph small{font-size:11.5px;color:var(--muted)}
+.badge{font:600 10px var(--mono);padding:1px 6px;border-radius:4px;color:var(--c);background:color-mix(in srgb,var(--c) 15%,transparent);white-space:nowrap}
+.done{--c:var(--ready);border-color:color-mix(in srgb,var(--ready) 60%,var(--line))}
+.active{--c:var(--accent);border-color:var(--accent)}
+.pending{--c:var(--muted);border-style:dashed}
+.arr{width:32px;align-self:center;height:1px;background:var(--faint)}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}
+.dcard{background:var(--band);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:grid;gap:12px;min-width:0}
+.dcard h2{margin:0;font-size:15px;font-weight:600}.hint{margin:0;color:var(--muted);font-size:12.5px}
+textarea{width:100%;min-height:104px;resize:vertical;background:var(--col);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+textarea::placeholder{color:var(--muted)}
+.refs{display:grid;gap:6px}
+.ref{display:flex;gap:10px;align-items:start;background:var(--col);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}
+.ref div{flex:1;min-width:0;overflow-wrap:anywhere}.ref code{border:0;padding:0;color:var(--muted);display:block}
+.link{border:0;background:none;padding:0;color:var(--muted);font-size:12.5px;text-decoration:underline}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.round{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:8px}
+.round:first-of-type{border:0;padding-top:0}
+.round ul{margin:0;padding:0;list-style:none;display:grid;gap:6px;font-size:13px}
+.round li{display:grid;grid-template-columns:62px 1fr;gap:8px}.round li i{font:500 11px/1.7 var(--mono);color:var(--c)}
+.diff{background:var(--band);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.dh{padding:9px 14px;border-bottom:1px solid var(--line);font:12.5px var(--mono);overflow-wrap:anywhere}
+.ln{display:grid;grid-template-columns:30px 40px 1fr;width:100%;border:0;background:none;text-align:left;font:12.5px/1.75 var(--mono);padding:0}
+.ln span:nth-child(1){color:var(--accent);text-align:center;opacity:0;font-weight:600}.ln span:nth-child(2){color:var(--muted)}
+.ln span:nth-child(3){white-space:pre-wrap;overflow-wrap:anywhere;padding-right:10px}
+.ln:hover span:nth-child(1),.ln:focus-visible span:nth-child(1){opacity:1}.ln:hover{background:var(--head)}
+.ln.a{background:color-mix(in srgb,var(--ready) 11%,transparent)}
+.cbox{padding:10px 14px 12px 70px;display:grid;gap:8px;background:var(--col)}.cbox textarea{min-height:64px}
+dialog{background:var(--head);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:20px;max-width:460px;width:calc(100% - 32px)}
+dialog::backdrop{background:#05070ccc}dialog h2{margin:0 0 8px;font-size:16px}dialog p{margin:0 0 16px;color:var(--muted)}
+@media(max-width:800px){.grid{grid-template-columns:1fr}.cbox{padding-left:14px}}
+</style>
+<div class="wrap">
+  <div class="demo" id="demo"><span>Mockup · ver estado:</span></div>
+  <main class="app">
+    <div class="topbar"><span class="crumb">Issues / Historial de pagos / Wave 2</span><span class="sp"></span><button class="btn">Abrir workspace</button><button class="btn">Ver PR #318</button></div>
+    <div class="content">
+      <header><h1>#312 Filtrar el historial de pagos por fecha</h1><div class="meta"><span>rama <code>flk/312-filtro-fecha</code></span><span>4 archivos</span><span id="ci"></span></div></header>
+      <div class="bar" id="bar" role="status"><i class="dot"></i><div class="txt"><b id="bt"></b><span id="bs"></span></div><div class="row" id="ba"></div></div>
+      <div class="itabs" role="tablist"><button role="tab" data-t="plan">Plan</button><button role="tab" data-t="code">Código <span class="cnt">4</span></button></div>
+      <section id="t-plan" class="content" style="padding:0">
+        <div class="graphwrap" tabindex="0" aria-label="Fases del issue"><div class="graph" id="graph"></div></div>
+        <div class="grid">
+          <section class="dcard" id="composer">
+            <h2>Pedir cambios</h2>
+            <p class="hint" id="chint"></p>
+            <textarea id="msg" aria-label="Cambios que querés pedir" placeholder="Uno por línea. Por ejemplo:&#10;El botón Limpiar tiene que ir a la derecha&#10;Que recuerde el último rango usado"></textarea>
+            <div class="refs" id="refs"></div>
+            <div class="row"><button class="link" id="goCode">Comentar sobre el código</button><span class="sp"></span><button class="btn" id="send">Enviar al agente</button></div>
+          </section>
+          <section class="dcard"><h2>Rondas</h2><div id="rounds" style="display:grid;gap:12px"></div></section>
+        </div>
+      </section>
+      <section id="t-code" hidden><p class="hint" style="margin-bottom:10px">Elegí una línea para comentarla. Los comentarios se juntan en un solo pedido.</p>
+        <div class="diff"><div class="dh">src/payments/DateRangeFilter.tsx</div><div id="lines"></div></div>
+        <div class="row" style="margin-top:12px"><span class="hint" id="ccount"></span><span class="sp"></span><button class="btn" id="back">Volver al pedido</button></div>
+      </section>
+    </div>
+  </main>
+</div>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt">Hay cambios sin revisar</h2><p>Los 2 commits de la ronda 2 son posteriores a la aprobación. CI está en verde, pero QA y el reviewer no los vieron.</p><div class="row"><button class="btn" id="force">Mergear igual</button><span class="sp"></span><button class="btn" id="dc">Cancelar</button><button class="btn primary" id="dr">Revisar lo nuevo</button></div></dialog>
+<script>
+const $=s=>document.querySelector(s),esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const DEF=['El botón Limpiar tiene que ir a la derecha','Que recuerde el último rango usado'];
+let state='approved',tab='plan',refs=[],items=DEF,open=null,r2=false;
+const code=[[21,'  export function DateRangeFilter({ onChange }: Props) {'],[22,"+   const [range, setRange] = useState<Range | null>(null);"],[23,'+   return ('],[24,'+     <div className="flex gap-2">'],[25,'+       <Button onClick={() => setRange(null)}>Limpiar</Button>'],[26,'+       <DatePicker value={range} onChange={setRange} />'],[27,'+     </div>'],[28,'+   );'],[29,'  }']];
+const S={
+ approved:{n:'PR aprobado',c:'--ready',t:'Aprobado, listo para mergear',s:'QA y review pasaron en el último commit.',ci:'CI en verde',b:[['Mergear','merged',1]]},
+ working:{n:'Agente trabajando',c:'--accent',busy:1,t:'El agente está haciendo tus cambios',s:'Ronda 2. Es la misma sesión: conserva todo el contexto.',ci:'CI en espera',b:[['Ver sesión',null],['Detener','unreviewed']]},
+ unreviewed:{n:'Sin revisar',c:'--gate',t:'Tus cambios están listos: 2 commits sin revisar',s:'Probalos. Podés pedir más, o mandar todo a revisar una sola vez.',ci:'CI en verde',b:[['Mergear…','dialog'],['Listo, revisar','reviewing',1]]},
+ reviewing:{n:'En revisión',c:'--accent',busy:1,t:'Revisando lo nuevo',s:'QA y reviewer miran solo los 2 commits de la ronda 2.',ci:'CI en verde',b:[['Ver sesión',null]]},
+ again:{n:'Aprobado otra vez',c:'--ready',t:'Aprobado, listo para mergear',s:'La aprobación incluye tus cambios de la ronda 2.',ci:'CI en verde',b:[['Mergear','merged',1]]},
+ merged:{n:'Mergeado',c:'--ready',t:'PR mergeado',s:'El issue quedó cerrado. Para otro cambio, creá un issue nuevo.',ci:'CI en verde',b:[['Crear issue relacionado',null]]}};
+for(const k in S)$('#demo').insertAdjacentHTML('beforeend',`<button data-s="${k}">${S[k].n}</button>`);
+const ph=(k,n,st,b,sub)=>`<div class="ph ${st}"><div class="k"><span>${k}</span><span class="badge">${b}</span></div><b>${n}</b><small>${sub}</small></div>`;
+function go(s){if(s==='dialog')return $('#dlg').showModal();if(s){r2=s==='approved'?false:s==='merged'?r2:true;state=s;tab='plan';render()}}
+function render(){
+ const v=S[state];
+ document.querySelectorAll('[data-s]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===state));
+ $('#bar').style.setProperty('--c',`var(${v.c})`);$('#bar').classList.toggle('busy',!!v.busy);
+ $('#bt').textContent=v.t;$('#bs').textContent=v.s;$('#ci').textContent=v.ci;
+ $('#ba').replaceChildren(...v.b.map(([l,to,p])=>{const b=document.createElement('button');b.className='btn'+(p?' primary':'');b.textContent=l;b.onclick=()=>go(to);return b}));
+ const g=[ph('Fase 1','Desarrollo','done','done','developer · 14 min'),ph('Fase 2','Testing','done','done','qa · 5 min'),ph('Fase 3','Review','done','done','reviewer · aprobado')];
+ if(r2){const w=state==='working',u=state==='unreviewed',rv=state==='reviewing';
+  g.push(ph('Tu pedido','Cambios · r2',w?'active':'done',w?'en curso':'done',`${items.length} pedidos tuyos`));
+  g.push(ph('Lo nuevo','QA y review · r2',rv?'active':(w||u)?'pending':'done',rv?'en curso':(w||u)?'cuando digas':'done','solo 2 commits'))}
+ g.push(ph('Fin','Merge',state==='merged'?'done':'pending',state==='merged'?'done':'pendiente','lo mergeás vos'));
+ $('#graph').innerHTML=g.join('<i class="arr"></i>');
+ $('#composer').hidden=state==='merged';
+ $('#chint').textContent=state==='working'?'El agente está trabajando. Lo que envíes ahora queda en cola para cuando termine.':state==='reviewing'?'Si enviás cambios ahora, se cancela la revisión en curso.':'Los hace el mismo agente que desarrolló el issue, en la misma rama y el mismo PR.';
+ $('#send').textContent=state==='working'?'Poner en cola':'Enviar al agente';
+ $('#refs').innerHTML=refs.map((r,i)=>`<div class="ref"><div><code>DateRangeFilter.tsx:${r.n}</code>${esc(r.t)}</div><button class="link" data-rm="${i}">Quitar</button></div>`).join('');
+ const st=state==='working'?['--accent','en curso']:['--ready','hecho'];
+ $('#rounds').innerHTML=(r2?`<div class="round"><div class="row"><b>Ronda 2 · pedida por vos</b></div><ul>${items.map(i=>`<li style="--c:var(${st[0]})"><i>${st[1]}</i><span>${esc(i)}</span></li>`).join('')}</ul></div>`:'')+`<div class="round"><b>Ronda 1 · desarrollo inicial</b><p class="hint">Filtro por rango de fechas con selector y botón Limpiar. Aprobado por QA y reviewer.</p></div>`;
+ document.querySelectorAll('[data-t]').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===tab));
+ $('#t-plan').hidden=tab!=='plan';$('#t-code').hidden=tab!=='code';
+ $('#lines').innerHTML=code.map(([n,t])=>`<button class="ln ${t[0]==='+'?'a':''}" data-n="${n}" aria-label="Comentar línea ${n}"><span>+</span><span>${n}</span><span>${esc(t)}</span></button>`+refs.filter(r=>r.n===n).map(r=>`<div class="cbox">${esc(r.t)}</div>`).join('')+(open===n?`<div class="cbox"><textarea id="ct" aria-label="Comentario de la línea ${n}" placeholder="Qué cambiarías acá"></textarea><div class="row"><button class="btn" id="cadd">Sumar al pedido</button><button class="link" id="cx">Cancelar</button></div></div>`:'')).join('');
+ $('#ccount').textContent=refs.length?`${refs.length} en el pedido`:'Todavía no hay comentarios';sync();
+}
+function sync(){$('#send').disabled=!$('#msg').value.trim()&&!refs.length}
+$('#msg').oninput=sync;
+$('#send').onclick=()=>{const n=[...$('#msg').value.split('\n').map(x=>x.trim()).filter(Boolean),...refs.map(r=>r.t)];items=state==='approved'?n:[...items,...n];refs=[];$('#msg').value='';go('working')};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.s){if(b.dataset.s==='approved')items=DEF;go(b.dataset.s)}
+ else if(b.dataset.t){tab=b.dataset.t;render()}
+ else if(b.dataset.rm){refs.splice(+b.dataset.rm,1);render()}
+ else if(b.dataset.n){open=+b.dataset.n;render();$('#ct').focus()}
+ else if(b.id==='cadd'){const t=$('#ct').value.trim();if(t){refs.push({n:open,t});open=null;render()}}
+ else if(b.id==='cx'){open=null;render()}});
+$('#goCode').onclick=()=>{tab='code';render()};$('#back').onclick=()=>{tab='plan';render()};
+$('#dc').onclick=()=>$('#dlg').close();$('#force').onclick=()=>{$('#dlg').close();go('merged')};$('#dr').onclick=()=>{$('#dlg').close();go('reviewing')};
+render();
+</script>
+</html>

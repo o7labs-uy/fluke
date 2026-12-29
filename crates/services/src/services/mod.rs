@@ -4,6 +4,7 @@ pub mod analytics;
 pub mod approvals;
 pub mod auth;
 pub mod base_instructions;
+pub mod change_requests;
 pub mod concurrency;
 pub mod config;
 pub mod container;

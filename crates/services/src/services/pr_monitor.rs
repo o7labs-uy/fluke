@@ -5,6 +5,7 @@ use chrono::Utc;
 use db::{
     DBService,
     models::{
+        change_request::ChangeRequest,
         merge::MergeStatus,
         pull_request::PullRequest,
         repo::Repo,
@@ -27,10 +28,12 @@ use uuid::Uuid;
 
 use crate::services::{
     analytics::AnalyticsContext,
+    change_requests,
     config::Config,
     container::ContainerService,
+    milestone_runs,
     remote_client::{RemoteClient, RemoteClientError},
-    milestone_runs, remote_sync, worker_orchestrator,
+    remote_sync, worker_orchestrator,
 };
 
 #[derive(Debug, Error)]
@@ -426,8 +429,20 @@ impl<C: ContainerService + Send + Sync + 'static> PrMonitorService<C> {
                             }
                         },
                         CiGate::Green => {
-                            if Self::should_dispatch_review(&git_host, &pr_info.url, pr_info.number)
-                                .await
+                            let user_sent = ChangeRequest::awaits_review(
+                                &self.db.pool,
+                                workspace_repo.repo_id,
+                                pr_info.number,
+                            )
+                            .await
+                            .unwrap_or(false);
+                            if Self::should_dispatch_review(
+                                &git_host,
+                                &pr_info.url,
+                                pr_info.number,
+                                user_sent,
+                            )
+                            .await
                             {
                                 if let Err(e) = worker_orchestrator::dispatch_review_task(
                                     &self.config,
@@ -616,11 +631,15 @@ impl<C: ContainerService + Send + Sync + 'static> PrMonitorService<C> {
     /// - CHANGES_REQUESTED and the head moved → yes (the author pushed fixes,
     ///   the reviewer needs to look again);
     /// - anything else (verdict still covers head, or missing SHAs) → no.
-    fn review_due_from_latest(pr_number: i64, latest: Option<&LatestPrReview>) -> bool {
+    fn review_due_from_latest(
+        pr_number: i64,
+        latest: Option<&LatestPrReview>,
+        user_sent: bool,
+    ) -> bool {
         let Some(review) = latest else {
             return true;
         };
-        if review.state == "approved" {
+        if review.state == "approved" && !user_sent {
             return false;
         }
         match (&review.reviewed_sha, &review.head_sha) {
@@ -648,9 +667,10 @@ impl<C: ContainerService + Send + Sync + 'static> PrMonitorService<C> {
         git_host: &GitHostService,
         pr_url: &str,
         pr_number: i64,
+        user_sent: bool,
     ) -> bool {
         match git_host.get_pr_latest_review(pr_url).await {
-            Ok(latest) => Self::review_due_from_latest(pr_number, latest.as_ref()),
+            Ok(latest) => Self::review_due_from_latest(pr_number, latest.as_ref(), user_sent),
             Err(e) => {
                 warn!(
                     pr_number,
@@ -741,6 +761,21 @@ impl<C: ContainerService + Send + Sync + 'static> PrMonitorService<C> {
                             .await
                             .unwrap_or(None);
 
+                    // Changes the user asked for that could not start when
+                    // the agent got free (the app was closed).
+                    if let Err(e) =
+                        change_requests::start_queued(&self.db, &self.container, workspace_id).await
+                    {
+                        warn!(
+                            pr_number = pr.pr_number,
+                            "Failed to start queued changes: {}", e
+                        );
+                    }
+                    // The user sent their own changes to review: an earlier
+                    // approval does not cover them.
+                    let user_sent =
+                        ChangeRequest::awaits_review(&self.db.pool, repo_id, pr.pr_number).await?;
+
                     match ci_gate {
                         CiGate::Pending => {
                             debug!(
@@ -792,6 +827,7 @@ impl<C: ContainerService + Send + Sync + 'static> PrMonitorService<C> {
                                     let review_due = Self::review_due_from_latest(
                                         pr.pr_number,
                                         latest_review.as_ref(),
+                                        user_sent,
                                     );
                                     if review_due {
                                         if let Err(e) = worker_orchestrator::dispatch_review_task(
@@ -822,6 +858,20 @@ impl<C: ContainerService + Send + Sync + 'static> PrMonitorService<C> {
                                             (&review.reviewed_sha, &review.head_sha),
                                             (Some(reviewed), Some(head)) if reviewed == head
                                         );
+
+                                        if user_sent
+                                            && state == "approved"
+                                            && verdict_covers_head
+                                            && let Some(sha) = &review.reviewed_sha
+                                        {
+                                            ChangeRequest::mark_approved(
+                                                &self.db.pool,
+                                                repo_id,
+                                                pr.pr_number,
+                                                sha,
+                                            )
+                                            .await?;
+                                        }
 
                                         // Persist verdict on the developer's worker task so
                                         // the Kanban card can show it without polling GitHub.
@@ -861,6 +911,7 @@ impl<C: ContainerService + Send + Sync + 'static> PrMonitorService<C> {
                                                 // write fails, the next poll retries — the task
                                                 // stays in in_review with review_result='approved'.
                                                 if state == "approved"
+                                                    && (verdict_covers_head || !user_sent)
                                                     && dev_task.status
                                                         == worker_task::STATUS_IN_REVIEW
                                                 {

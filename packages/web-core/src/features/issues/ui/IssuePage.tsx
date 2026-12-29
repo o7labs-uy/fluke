@@ -29,6 +29,9 @@ import { useIssueTabIntent } from '@/features/issues/model/useIssueTabIntent';
 import { UnstickDrawer } from './plan/UnstickDrawer';
 import { IssueCodeTab } from './plan/IssueCodeTab';
 import { IssueSessionsTab } from './plan/IssueSessionsTab';
+import { IssuePrBar, RequestChanges } from './plan/IssueChanges';
+import { ReviewProvider } from '@/shared/hooks/ReviewProvider';
+import { useTalkToFluke } from '@/features/director/model/useMissions';
 
 /**
  * Issue page, `/issues/$issueNumber` (#667). Header and breadcrumb follow the
@@ -74,6 +77,8 @@ export function IssuePage() {
   const { theme } = useTheme();
   const [tab, setTab] = useState<'plan' | 'code' | 'sessions'>('plan');
   const [sessionKey, setSessionKey] = useState<string | null>(null);
+  const [changesDraft, setChangesDraft] = useState('');
+  const talk = useTalkToFluke();
   const { data: plan } = useIssuePlan(repoId, issueNumber);
   const intent = useIssueTabIntent((s) => s.intent);
   const clearIntent = useIssueTabIntent((s) => s.set);
@@ -161,294 +166,339 @@ export function IssuePage() {
     : null;
 
   return (
-    <div className="flex h-full w-full flex-col bg-primary">
-      <div className="flex flex-wrap items-center gap-3 border-b border-md-outline-variant px-[18px] py-3">
-        <nav className="text-[13px] text-normal" aria-label="breadcrumb">
-          <button
-            type="button"
-            onClick={goBack}
-            className="text-normal hover:text-high hover:underline"
-          >
-            {t('issues.title')}
-          </button>
-          {issue.milestone && <> / {issue.milestone}</>}
-          {wave !== null && <> / {t('issues.plan.wave', { n: wave })}</>}
-        </nav>
-        <span className="flex-1" />
-        {task?.workspace_id && (
-          <button
-            type="button"
-            onClick={() => appNavigation.goToWorkspace(task.workspace_id!)}
-            className="inline-flex h-8 items-center rounded-md border border-md-outline-variant bg-md-surface-container px-3 text-[13px] text-high hover:border-md-on-surface-variant"
-          >
-            {t('issues.taskLinked.openWorkspace')}
-          </button>
-        )}
-        {task?.pr_url && (
-          <a
-            href={task.pr_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex h-8 items-center rounded-md border border-md-outline-variant bg-md-surface-container px-3 text-[13px] text-high hover:border-md-on-surface-variant"
-          >
-            {t('issues.plan.issuePage.viewPr')}
-          </a>
-        )}
-      </div>
-
-      <div className="flex-1 overflow-auto">
-        <div className="mx-auto grid w-full max-w-[1240px] content-start gap-3.5 px-[18px] py-4">
-          <button
-            type="button"
-            onClick={() =>
-              window.history.length > 1 ? window.history.back() : goBack()
-            }
-            aria-label={t('commandBar.back')}
-            title={t('commandBar.back')}
-            className="-mb-1.5 grid size-8 place-items-center justify-self-start rounded-md text-normal hover:bg-md-surface-container-high hover:text-high"
-          >
-            <MaterialIcon name="arrow_back" size="base" />
-          </button>
-          <div className="grid gap-1.5">
-            <h1 className="m-0 text-lg font-semibold text-high [text-wrap:balance]">
-              #{issue.number} {issue.title}
-            </h1>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-normal">
-              {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className={cn(
-                    'rounded border px-1.5 py-px font-mono text-[10px] font-medium tracking-[0.04em]',
-                    HOT_TAGS.has(tag)
-                      ? 'border-md-error/40 text-md-error'
-                      : 'border-md-outline-variant text-normal'
-                  )}
-                >
-                  {tag}
-                </span>
-              ))}
-              {wave !== null && (
-                <span className="rounded border border-md-outline-variant px-1.5 py-px font-mono text-[10px] font-medium tracking-[0.04em]">
-                  WAVE:{wave}
-                </span>
-              )}
-              {branch && (
-                <>
-                  <span>·</span>
-                  <span>
-                    {t('issues.plan.issuePage.branch')}{' '}
-                    <code className="rounded border border-md-outline-variant bg-md-surface-container-lowest px-1 font-mono text-xs">
-                      {branch}
-                    </code>
-                  </span>
-                </>
-              )}
-              {blockerSince && (
-                <>
-                  <span>·</span>
-                  <span className="text-md-error">
-                    {t('issues.plan.stuck.since', { age: blockerSince })}
-                  </span>
-                </>
-              )}
-              {githubUrl && (
-                <>
-                  <span>·</span>
-                  <a
-                    href={githubUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-md-primary hover:underline"
-                  >
-                    {t('issues.plan.decision.viewOnGithub')}
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-md-outline-variant bg-md-surface-container-low px-3 py-[9px] text-[12.5px] text-normal">
-            <i
-              className="size-[7px] flex-none rounded-full bg-md-primary"
-              aria-hidden
-            />
-            <span>
-              {t('issues.plan.issuePage.templateLine')}{' '}
-              <b className="font-medium text-high">
-                {t(`issues.plan.templates.names.${plan?.template ?? 'none'}`)}
-              </b>
-              {plan && plan.template !== 'none' && (
-                <>
-                  {' '}
-                  {t('issues.plan.issuePage.originBy')}{' '}
-                  <b className="font-medium text-high">Fluke</b> ·{' '}
-                  {t('issues.plan.issuePage.originFlow')}{' '}
-                  <b className="font-medium text-high">Analyst</b>
-                  {wave !== null &&
-                    ` (${t('issues.plan.wave', { n: wave }).toLowerCase()})`}{' '}
-                  · {t('issues.plan.issuePage.originSteps')}{' '}
-                  <b className="font-medium text-high">dev</b>
-                </>
-              )}
-            </span>
-          </div>
-
-          {blocker && (
-            <div className="flex flex-wrap items-center gap-3 rounded-[10px] border border-md-error/60 bg-md-error/10 px-3.5 py-2.5">
-              <span
-                aria-hidden
-                className="grid size-7 flex-none place-items-center rounded-full bg-md-error font-bold text-md-on-error"
-              >
-                ⚠
-              </span>
-              <div className="grid min-w-0 flex-[1_1_280px] gap-0.5">
-                <b className="text-sm font-semibold text-high">
-                  {t(
-                    blockerSince
-                      ? 'issues.plan.stuck.banner'
-                      : 'issues.plan.stuck.bannerNoAge',
-                    {
-                      phase: blockerKind ? phaseKindLabel(t, blockerKind) : '',
-                      age: blockerSince,
-                    }
-                  )}
-                </b>
-                <span className="text-[12.5px] text-normal">
-                  {t(`issues.plan.stuck.kinds.${blocker.kind}.title`)}:{' '}
-                  {blocker.message}
-                </span>
-              </div>
-              <span className="flex-1" />
-              {blocker.workspace_id && (
-                <button
-                  type="button"
-                  onClick={() => openSession(blocker.phase)}
-                  className="inline-flex h-8 items-center rounded-md border border-md-outline-variant bg-md-surface-container px-3 text-[13px] text-high hover:border-md-on-surface-variant"
-                >
-                  {t('issues.plan.stuck.viewSession')}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={unstick}
-                className="inline-flex h-8 items-center rounded-md border border-md-error bg-md-error px-3 text-[13px] font-semibold text-md-on-error"
-              >
-                {t('issues.plan.stuck.unstick')}
-              </button>
-            </div>
+    // The comments on the code are part of the changes the user asks for, so
+    // they live above the tabs.
+    <ReviewProvider
+      key={`${repoId}-${issueNumber}`}
+      workspaceId={codeWorkspaceId ?? undefined}
+    >
+      <div className="flex h-full w-full flex-col bg-primary">
+        <div className="flex flex-wrap items-center gap-3 border-b border-md-outline-variant px-[18px] py-3">
+          <nav className="text-[13px] text-normal" aria-label="breadcrumb">
+            <button
+              type="button"
+              onClick={goBack}
+              className="text-normal hover:text-high hover:underline"
+            >
+              {t('issues.title')}
+            </button>
+            {issue.milestone && <> / {issue.milestone}</>}
+            {wave !== null && <> / {t('issues.plan.wave', { n: wave })}</>}
+          </nav>
+          <span className="flex-1" />
+          {task?.workspace_id && (
+            <button
+              type="button"
+              onClick={() => appNavigation.goToWorkspace(task.workspace_id!)}
+              className="inline-flex h-8 items-center rounded-md border border-md-outline-variant bg-md-surface-container px-3 text-[13px] text-high hover:border-md-on-surface-variant"
+            >
+              {t('issues.taskLinked.openWorkspace')}
+            </button>
           )}
-
-          <div
-            role="tablist"
-            className="flex gap-0.5 border-b border-md-outline-variant"
-          >
-            {(['plan', 'code', 'sessions'] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={tab === key}
-                onClick={() => setTab(key)}
-                className={cn(
-                  '-mb-px inline-flex items-center gap-2 border-b-2 border-transparent px-3.5 py-2 text-[13.5px] text-normal hover:text-high',
-                  tab === key && 'border-md-primary text-high'
-                )}
-              >
-                {t(`issues.plan.issuePage.tabs.${key}`)}
-                {key === 'sessions' && sessionCount > 0 && (
-                  <span className="rounded-full border border-md-outline-variant bg-md-surface-container-high px-[7px] font-mono text-[11px] text-normal">
-                    {sessionCount}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-
-          {tab === 'sessions' && plan && (
-            <IssueSessionsTab
-              phases={plan.phases}
-              selected={sessionKey}
-              onSelect={setSessionKey}
-            />
-          )}
-
-          {tab === 'code' && codeWorkspaceId && (
-            <IssueCodeTab
-              workspaceId={codeWorkspaceId}
-              branch={branch}
-              prUrl={plan?.pr_url}
-            />
-          )}
-
-          {tab === 'plan' &&
-            (plan ? (
-              <IssuePlanTab
-                plan={plan}
-                onOpenSession={openSession}
-                onUnstick={unstick}
-              />
-            ) : (
-              <div className="flex items-center gap-2 py-6 text-normal">
-                <MaterialIcon
-                  name="progress_activity"
-                  size="base"
-                  className="animate-spin text-md-primary"
-                />
-                <span className="text-body-md">{t('issues.loading')}</span>
-              </div>
-            ))}
-
-          {tab === 'code' && (
-            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-md-outline-variant bg-md-surface-container-low px-3 py-2.5 text-[13px] text-normal">
-              {task ? (
-                <>
-                  <span
-                    className="size-[7px] flex-none rounded-full bg-md-primary"
-                    aria-hidden
-                  />
-                  <span>
-                    <b className="font-medium text-high">
-                      {t(`issues.taskStatus.${task.status}`, {
-                        defaultValue: task.status,
-                      })}
-                    </b>
-                    {workerName && <> · {workerName}</>}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span>{t('issues.plan.issuePage.noTask')}</span>
-                  <span className="flex-1" />
-                  {repoId && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void AssignToAgentDialog.show({ issue, repoId })
-                      }
-                      className="inline-flex h-8 items-center rounded-md bg-md-primary px-3 text-[13px] font-medium text-md-on-primary"
-                    >
-                      {t('issues.assignToAgent')}
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {tab === 'plan' && issue.body.trim() && (
-            <details className="rounded-[10px] border border-md-outline-variant bg-md-surface-container-low px-4 py-3">
-              <summary className="cursor-pointer text-[13px] text-high">
-                {t('issues.plan.issuePage.description')}
-              </summary>
-              <MarkdownPreview
-                content={issue.body}
-                theme={getResolvedTheme(theme)}
-                className="mt-2 text-sm"
-              />
-            </details>
+          {task?.pr_url && (
+            <a
+              href={task.pr_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 items-center rounded-md border border-md-outline-variant bg-md-surface-container px-3 text-[13px] text-high hover:border-md-on-surface-variant"
+            >
+              {t('issues.plan.issuePage.viewPr')}
+            </a>
           )}
         </div>
+
+        <div className="flex-1 overflow-auto">
+          <div className="mx-auto grid w-full max-w-[1240px] content-start gap-3.5 px-[18px] py-4">
+            <button
+              type="button"
+              onClick={() =>
+                window.history.length > 1 ? window.history.back() : goBack()
+              }
+              aria-label={t('commandBar.back')}
+              title={t('commandBar.back')}
+              className="-mb-1.5 grid size-8 place-items-center justify-self-start rounded-md text-normal hover:bg-md-surface-container-high hover:text-high"
+            >
+              <MaterialIcon name="arrow_back" size="base" />
+            </button>
+            <div className="grid gap-1.5">
+              <h1 className="m-0 text-lg font-semibold text-high [text-wrap:balance]">
+                #{issue.number} {issue.title}
+              </h1>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-normal">
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className={cn(
+                      'rounded border px-1.5 py-px font-mono text-[10px] font-medium tracking-[0.04em]',
+                      HOT_TAGS.has(tag)
+                        ? 'border-md-error/40 text-md-error'
+                        : 'border-md-outline-variant text-normal'
+                    )}
+                  >
+                    {tag}
+                  </span>
+                ))}
+                {wave !== null && (
+                  <span className="rounded border border-md-outline-variant px-1.5 py-px font-mono text-[10px] font-medium tracking-[0.04em]">
+                    WAVE:{wave}
+                  </span>
+                )}
+                {branch && (
+                  <>
+                    <span>·</span>
+                    <span>
+                      {t('issues.plan.issuePage.branch')}{' '}
+                      <code className="rounded border border-md-outline-variant bg-md-surface-container-lowest px-1 font-mono text-xs">
+                        {branch}
+                      </code>
+                    </span>
+                  </>
+                )}
+                {blockerSince && (
+                  <>
+                    <span>·</span>
+                    <span className="text-md-error">
+                      {t('issues.plan.stuck.since', { age: blockerSince })}
+                    </span>
+                  </>
+                )}
+                {githubUrl && (
+                  <>
+                    <span>·</span>
+                    <a
+                      href={githubUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-md-primary hover:underline"
+                    >
+                      {t('issues.plan.decision.viewOnGithub')}
+                    </a>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-md-outline-variant bg-md-surface-container-low px-3 py-[9px] text-[12.5px] text-normal">
+              <i
+                className="size-[7px] flex-none rounded-full bg-md-primary"
+                aria-hidden
+              />
+              <span>
+                {t('issues.plan.issuePage.templateLine')}{' '}
+                <b className="font-medium text-high">
+                  {t(`issues.plan.templates.names.${plan?.template ?? 'none'}`)}
+                </b>
+                {plan && plan.template !== 'none' && (
+                  <>
+                    {' '}
+                    {t('issues.plan.issuePage.originBy')}{' '}
+                    <b className="font-medium text-high">Fluke</b> ·{' '}
+                    {t('issues.plan.issuePage.originFlow')}{' '}
+                    <b className="font-medium text-high">Analyst</b>
+                    {wave !== null &&
+                      ` (${t('issues.plan.wave', { n: wave }).toLowerCase()})`}{' '}
+                    · {t('issues.plan.issuePage.originSteps')}{' '}
+                    <b className="font-medium text-high">dev</b>
+                  </>
+                )}
+              </span>
+            </div>
+
+            {repoId && plan?.changes && !blocker && (
+              <IssuePrBar
+                repoId={repoId}
+                issueNumber={issue.number}
+                title={issue.title}
+                plan={plan}
+                changes={plan.changes}
+                onOpenSession={openSession}
+                newIssuePending={talk.isPending}
+                onNewIssue={() =>
+                  talk.mutate({
+                    repoId,
+                    issueNumbers: [issue.number],
+                    prompt: t('issues.plan.asked.newIssueMessage', {
+                      n: issue.number,
+                      title: issue.title,
+                    }),
+                  })
+                }
+              />
+            )}
+
+            {blocker && (
+              <div className="flex flex-wrap items-center gap-3 rounded-[10px] border border-md-error/60 bg-md-error/10 px-3.5 py-2.5">
+                <span
+                  aria-hidden
+                  className="grid size-7 flex-none place-items-center rounded-full bg-md-error font-bold text-md-on-error"
+                >
+                  ⚠
+                </span>
+                <div className="grid min-w-0 flex-[1_1_280px] gap-0.5">
+                  <b className="text-sm font-semibold text-high">
+                    {t(
+                      blockerSince
+                        ? 'issues.plan.stuck.banner'
+                        : 'issues.plan.stuck.bannerNoAge',
+                      {
+                        phase: blockerKind
+                          ? phaseKindLabel(t, blockerKind)
+                          : '',
+                        age: blockerSince,
+                      }
+                    )}
+                  </b>
+                  <span className="text-[12.5px] text-normal">
+                    {t(`issues.plan.stuck.kinds.${blocker.kind}.title`)}:{' '}
+                    {blocker.message}
+                  </span>
+                </div>
+                <span className="flex-1" />
+                {blocker.workspace_id && (
+                  <button
+                    type="button"
+                    onClick={() => openSession(blocker.phase)}
+                    className="inline-flex h-8 items-center rounded-md border border-md-outline-variant bg-md-surface-container px-3 text-[13px] text-high hover:border-md-on-surface-variant"
+                  >
+                    {t('issues.plan.stuck.viewSession')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={unstick}
+                  className="inline-flex h-8 items-center rounded-md border border-md-error bg-md-error px-3 text-[13px] font-semibold text-md-on-error"
+                >
+                  {t('issues.plan.stuck.unstick')}
+                </button>
+              </div>
+            )}
+
+            <div
+              role="tablist"
+              className="flex gap-0.5 border-b border-md-outline-variant"
+            >
+              {(['plan', 'code', 'sessions'] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === key}
+                  onClick={() => setTab(key)}
+                  className={cn(
+                    '-mb-px inline-flex items-center gap-2 border-b-2 border-transparent px-3.5 py-2 text-[13.5px] text-normal hover:text-high',
+                    tab === key && 'border-md-primary text-high'
+                  )}
+                >
+                  {t(`issues.plan.issuePage.tabs.${key}`)}
+                  {key === 'sessions' && sessionCount > 0 && (
+                    <span className="rounded-full border border-md-outline-variant bg-md-surface-container-high px-[7px] font-mono text-[11px] text-normal">
+                      {sessionCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {tab === 'sessions' && plan && (
+              <IssueSessionsTab
+                phases={plan.phases}
+                selected={sessionKey}
+                onSelect={setSessionKey}
+              />
+            )}
+
+            {tab === 'code' && codeWorkspaceId && (
+              <IssueCodeTab
+                workspaceId={codeWorkspaceId}
+                branch={branch}
+                prUrl={plan?.pr_url}
+                onBackToRequest={
+                  plan?.changes?.can_request ? () => setTab('plan') : undefined
+                }
+              />
+            )}
+
+            {tab === 'plan' &&
+              (plan ? (
+                <IssuePlanTab
+                  plan={plan}
+                  onOpenSession={openSession}
+                  onUnstick={unstick}
+                >
+                  {repoId && plan.changes && (
+                    <RequestChanges
+                      repoId={repoId}
+                      issueNumber={issue.number}
+                      changes={plan.changes}
+                      draft={changesDraft}
+                      onDraft={setChangesDraft}
+                      onOpenCode={() => setTab('code')}
+                    />
+                  )}
+                </IssuePlanTab>
+              ) : (
+                <div className="flex items-center gap-2 py-6 text-normal">
+                  <MaterialIcon
+                    name="progress_activity"
+                    size="base"
+                    className="animate-spin text-md-primary"
+                  />
+                  <span className="text-body-md">{t('issues.loading')}</span>
+                </div>
+              ))}
+
+            {tab === 'code' && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-md-outline-variant bg-md-surface-container-low px-3 py-2.5 text-[13px] text-normal">
+                {task ? (
+                  <>
+                    <span
+                      className="size-[7px] flex-none rounded-full bg-md-primary"
+                      aria-hidden
+                    />
+                    <span>
+                      <b className="font-medium text-high">
+                        {t(`issues.taskStatus.${task.status}`, {
+                          defaultValue: task.status,
+                        })}
+                      </b>
+                      {workerName && <> · {workerName}</>}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span>{t('issues.plan.issuePage.noTask')}</span>
+                    <span className="flex-1" />
+                    {repoId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void AssignToAgentDialog.show({ issue, repoId })
+                        }
+                        className="inline-flex h-8 items-center rounded-md bg-md-primary px-3 text-[13px] font-medium text-md-on-primary"
+                      >
+                        {t('issues.assignToAgent')}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {tab === 'plan' && issue.body.trim() && (
+              <details className="rounded-[10px] border border-md-outline-variant bg-md-surface-container-low px-4 py-3">
+                <summary className="cursor-pointer text-[13px] text-high">
+                  {t('issues.plan.issuePage.description')}
+                </summary>
+                <MarkdownPreview
+                  content={issue.body}
+                  theme={getResolvedTheme(theme)}
+                  className="mt-2 text-sm"
+                />
+              </details>
+            )}
+          </div>
+        </div>
       </div>
-    </div>
+    </ReviewProvider>
   );
 }

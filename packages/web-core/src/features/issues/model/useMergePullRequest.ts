@@ -23,11 +23,14 @@ export function useMergePullRequest(repoId: string, prNumber: number) {
       queryKey: repoIssuesKeys.byRepo(repoId),
     });
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    void queryClient.invalidateQueries({ queryKey: ['issue-plan', repoId] });
   };
 
   return useMutation({
     mutationKey: ['merge-pr', repoId, prNumber],
-    mutationFn: () => repoIssuesApi.mergePullRequest(repoId, prNumber),
+    /** `true` merges changes made after the approval too. */
+    mutationFn: (includeUnreviewed: boolean | void) =>
+      repoIssuesApi.mergePullRequest(repoId, prNumber, !!includeUnreviewed),
     onSuccess: () => {
       setTimeout(refresh, MERGED_LINGER_MS);
     },

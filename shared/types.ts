@@ -449,7 +449,8 @@ state: string, };
 export type IssuePhase = { 
 /**
  * `origin | design | arch | tdd | dev | docs | test | quality |
- * security | review | merge`.
+ * security | review | changes | merge`. `changes` is a round the user
+ * asked for.
  */
 kind: string, 
 /**
@@ -473,11 +474,46 @@ output: string | null,
  */
 steps: Array<IssuePhaseStep>, };
 
+export type IssueChangeItem = { text: string, 
+/**
+ * `queued | running | done | stopped`.
+ */
+state: string, };
+
+export type IssueChangeRound = { round: number, items: Array<IssueChangeItem>, };
+
+export type IssueChanges = { 
+/**
+ * `working` (the agent is on the user's changes) | `unreviewed` |
+ * `reviewing` (the user's changes) | `in_review` | `approved` | `merged`.
+ */
+state: string, 
+/**
+ * Whether the agent's workspace can still take changes.
+ */
+can_request: boolean, 
+/**
+ * The PR had an approval before the changes: it can be merged anyway.
+ */
+approved: boolean, 
+/**
+ * Commits of the open round.
+ */
+commits: number, ci_status: string | null, mergeable: string | null, 
+/**
+ * Newest first.
+ */
+rounds: Array<IssueChangeRound>, };
+
 export type IssuePlanResponse = { template: string, pr_url: string | null, pr_number: number | null, phases: Array<IssuePhase>, 
 /**
  * Why the issue needs a person right now, if it does (#694).
  */
-blocker: IssueBlocker | null, };
+blocker: IssueBlocker | null, 
+/**
+ * Changes the user can ask for or asked for, once there is a PR.
+ */
+changes: IssueChanges | null, };
 
 export type IssueBlocker = { 
 /**
@@ -510,6 +546,12 @@ action: string,
  * What the person adds for QA on `back_to_tests`.
  */
 note?: string, };
+
+export type RequestChangesRequest = { 
+/**
+ * One change each; a comment on the code starts with `path:line`.
+ */
+items: Array<string>, };
 
 export type PlayMilestoneRequest = { milestone: string, step_mode: boolean, };
 

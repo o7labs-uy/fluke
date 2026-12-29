@@ -153,7 +153,8 @@ impl ReviewRound {
     }
 
     /// Rounds that count toward the per-PR budget (`max_review_rounds`):
-    /// submitted only — failed and superseded attempts are free.
+    /// submitted only — failed and superseded attempts are free. Sending the
+    /// user's own changes to review starts a new budget.
     pub async fn count_submitted_for_pr(
         pool: &SqlitePool,
         repo_id: Uuid,
@@ -161,7 +162,10 @@ impl ReviewRound {
     ) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM review_rounds
-              WHERE repo_id = ?1 AND pr_number = ?2 AND status = 'submitted'",
+              WHERE repo_id = ?1 AND pr_number = ?2 AND status = 'submitted'
+                AND created_at > COALESCE((SELECT MAX(c.released_at) FROM change_requests c
+                                         JOIN pull_requests p ON p.workspace_id = c.workspace_id
+                                        WHERE p.repo_id = ?1 AND p.pr_number = ?2), '')",
         )
         .bind(repo_id)
         .bind(pr_number)
