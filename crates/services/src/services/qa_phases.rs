@@ -31,6 +31,7 @@ use std::{path::PathBuf, sync::Arc};
 use db::{
     DBService,
     models::{
+        change_request::ChangeRequest,
         pull_request::PullRequest,
         repo::Repo,
         repo_issue::RepoIssue,
@@ -46,7 +47,9 @@ use tokio::sync::RwLock;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::services::{config::Config, container::ContainerService, worker_orchestrator};
+use crate::services::{
+    change_requests, config::Config, container::ContainerService, worker_orchestrator,
+};
 
 pub const QA_JSON_RELATIVE_PATH: &str = ".vk/qa.json";
 
@@ -544,13 +547,18 @@ pub async fn queue_gate(
     pr_title: &str,
     head_sha: &str,
 ) -> Result<WorkerTask, sqlx::Error> {
+    let mut prompt = gate.prompt(pr_number, pr_title, head_sha);
+    if let Some(note) = change_requests::scope_note(pool, repo_id, pr_number, head_sha).await? {
+        prompt.push_str("\n\n");
+        prompt.push_str(&note);
+    }
     let task = WorkerTask::append(
         pool,
         profile.id,
         &CreateWorkerTask {
             repo_id,
             title: format!("{} PR #{pr_number}: {pr_title}", gate.label()),
-            prompt: gate.prompt(pr_number, pr_title, head_sha),
+            prompt,
             issue_number: Some(pr_number),
             skills: Vec::new(),
             issue_labels: Vec::new(),
@@ -677,6 +685,10 @@ pub async fn after_gate(
     let Some(pr_number) = task.issue_number else {
         return Ok(());
     };
+    // The user asked for changes meanwhile: this verdict is about old code.
+    if ChangeRequest::holds_pr(pool, task.repo_id, pr_number).await? {
+        return Ok(());
+    }
     let Some(ws) = PullRequest::find_latest_workspace_for_pr(pool, task.repo_id, pr_number).await?
     else {
         return Ok(());

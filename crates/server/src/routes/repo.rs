@@ -26,7 +26,7 @@ use services::services::{
     file_search::SearchQuery,
     repo::{PublishToGithubRequest, RepoVisibility},
     repo_issues::{
-        RepoIssuesError, RepoIssuesService, GithubMilestone, StoredLabel, derive_priority,
+        GithubMilestone, RepoIssuesError, RepoIssuesService, StoredLabel, derive_priority,
         parse_stored_labels,
     },
 };
@@ -116,7 +116,13 @@ pub async fn publish_repo_to_github(
     State(deployment): State<DeploymentImpl>,
     Path(repo_id): Path<Uuid>,
     ResponseJson(payload): ResponseJson<PublishRepoToGithubRequest>,
-) -> Result<(StatusCode, ResponseJson<ApiResponse<PublishRepoToGithubResponse>>), ApiError> {
+) -> Result<
+    (
+        StatusCode,
+        ResponseJson<ApiResponse<PublishRepoToGithubResponse>>,
+    ),
+    ApiError,
+> {
     let repo = deployment
         .repo()
         .get_by_id(&deployment.db().pool, repo_id)
@@ -1123,6 +1129,13 @@ pub fn router() -> Router<DeploymentImpl> {
         )
 }
 
+#[derive(Debug, Deserialize)]
+struct MergePrQuery {
+    /// Merge even if the user's changes after the approval were not reviewed.
+    #[serde(default)]
+    include_unreviewed: bool,
+}
+
 /// Merge one of the repo's pull requests as the user (the machine's `gh`
 /// login), with the merge method and branch deletion set in Settings. Fluke
 /// offers it when a PR is ready (J4); the path contains `merge`, so Fluke can
@@ -1138,8 +1151,10 @@ pub fn router() -> Router<DeploymentImpl> {
 async fn merge_pull_request(
     State(deployment): State<DeploymentImpl>,
     Path((repo_id, number)): Path<(Uuid, i64)>,
+    Query(query): Query<MergePrQuery>,
 ) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
     use db::models::{merge::MergeStatus, pull_request::PullRequest, worker_task};
+    use services::services::change_requests;
 
     let pool = &deployment.db().pool;
     // One merge per PR at a time: a double click or Fluke and the user at
@@ -1169,6 +1184,20 @@ async fn merge_pull_request(
             "PR #{number} is not approved yet (task is {})",
             task.status
         )));
+    }
+    // The approval is about the commit the reviewer saw: changes the user
+    // asked for later need a review, or an explicit "merge anyway".
+    if let Some(workspace_id) = pr.workspace_id {
+        if change_requests::in_progress(pool, workspace_id).await? {
+            return Err(ApiError::Conflict(format!(
+                "The agent is still working on changes for PR #{number}"
+            )));
+        }
+        if !query.include_unreviewed && change_requests::has_unreviewed(pool, workspace_id).await? {
+            return Err(ApiError::Conflict(format!(
+                "PR #{number} has changes made after its approval that nobody reviewed"
+            )));
+        }
     }
     let conflicting = pr.pr_mergeable.as_deref() == Some("conflicting");
     let ci_failing = PullRequest::get_ci_status(pool, &pr.pr_url)

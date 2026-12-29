@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { WorkspaceProvider } from '@/shared/providers/WorkspaceProvider';
-import { ReviewProvider } from '@/shared/hooks/ReviewProvider';
 import { ChangesViewProvider } from '@/shared/hooks/ChangesViewProvider';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useDiffs } from '@/shared/stores/useWorkspaceDiffStore';
+import { useReview } from '@/shared/hooks/useReview';
 import { useTerminal } from '@/shared/hooks/useTerminal';
 import { XTermInstance } from '@/shared/components/XTermInstance';
 import { FileTreeContainer } from '@/pages/workspaces/FileTreeContainer';
@@ -16,6 +16,9 @@ import { ChangesPanelContainer } from '@/pages/workspaces/ChangesPanelContainer'
  * diff and a terminal of its workspace. The workbench is the same one the
  * workspace page uses, fed by a WorkspaceProvider with an explicit id.
  *
+ * The line comments live in the page's ReviewProvider, so they survive the
+ * change of tab and join the changes the user asks for.
+ *
  * The diff store is a global singleton, so only one Code tab may be mounted
  * at a time; the tab unmounts when another one is selected.
  */
@@ -23,38 +26,63 @@ export function IssueCodeTab({
   workspaceId,
   branch,
   prUrl,
+  onBackToRequest,
 }: {
   workspaceId: string;
   branch?: string;
   prUrl?: string | null;
+  /** Set while the issue takes changes ("Pedir cambios"). */
+  onBackToRequest?: () => void;
 }) {
   const { t } = useTranslation('common');
+  const { comments } = useReview();
   return (
     <WorkspaceProvider workspaceId={workspaceId}>
-      <ReviewProvider workspaceId={workspaceId}>
-        <ChangesViewProvider>
-          <div className="grid gap-3.5">
-            <div className="flex flex-wrap items-center gap-2.5 text-[12.5px] text-normal">
-              {branch && (
-                <code className="rounded border border-md-outline-variant bg-md-surface-container-lowest px-1 font-mono text-xs">
-                  {branch}
-                </code>
-              )}
-              {prUrl && (
-                <a
-                  href={prUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-full border border-md-outline-variant px-2 py-px text-xs text-normal hover:text-high"
-                >
-                  {t('issues.plan.issuePage.viewPr')}
-                </a>
-              )}
-            </div>
-            <CodeBody workspaceId={workspaceId} />
+      <ChangesViewProvider>
+        <div className="grid gap-3.5">
+          <div className="flex flex-wrap items-center gap-2.5 text-[12.5px] text-normal">
+            {branch && (
+              <code className="rounded border border-md-outline-variant bg-md-surface-container-lowest px-1 font-mono text-xs">
+                {branch}
+              </code>
+            )}
+            {prUrl && (
+              <a
+                href={prUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-full border border-md-outline-variant px-2 py-px text-xs text-normal hover:text-high"
+              >
+                {t('issues.plan.issuePage.viewPr')}
+              </a>
+            )}
           </div>
-        </ChangesViewProvider>
-      </ReviewProvider>
+          {onBackToRequest && (
+            <p className="m-0 text-[12.5px] text-normal">
+              {t('issues.plan.asked.codeHint')}
+            </p>
+          )}
+          <CodeBody workspaceId={workspaceId} />
+          {onBackToRequest && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <span className="text-[12.5px] text-normal">
+                {comments.length > 0
+                  ? t('issues.plan.asked.inRequest', {
+                      count: comments.length,
+                    })
+                  : t('issues.plan.asked.noComments')}
+              </span>
+              <button
+                type="button"
+                onClick={onBackToRequest}
+                className="inline-flex h-8 items-center rounded-md border border-md-outline-variant bg-md-surface-container px-3 text-[13px] text-high hover:border-md-on-surface-variant"
+              >
+                {t('issues.plan.asked.backToRequest')}
+              </button>
+            </div>
+          )}
+        </div>
+      </ChangesViewProvider>
     </WorkspaceProvider>
   );
 }

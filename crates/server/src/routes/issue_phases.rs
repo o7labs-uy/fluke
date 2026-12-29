@@ -15,6 +15,7 @@ use db::models::{
 use deployment::Deployment;
 use serde::Deserialize;
 use services::services::{
+    change_requests,
     container::ContainerService,
     issue_phases::{self, IssueBlockerEntry, IssuePlanResponse},
     qa_phases, stuck_task_detector, worker_orchestrator,
@@ -36,6 +37,89 @@ pub fn router() -> Router<DeploymentImpl> {
             "/repos/{repo_id}/issues/{issue_number}/unstick",
             post(unstick_issue),
         )
+        .route(
+            "/repos/{repo_id}/issues/{issue_number}/changes",
+            post(request_changes),
+        )
+        .route(
+            "/repos/{repo_id}/issues/{issue_number}/changes/stop",
+            post(stop_changes),
+        )
+        .route(
+            "/repos/{repo_id}/issues/{issue_number}/changes/review",
+            post(review_changes),
+        )
+}
+
+/// Changes the user asks the issue's agent for ("Pedir cambios").
+#[derive(Debug, Deserialize, TS)]
+pub struct RequestChangesRequest {
+    /// One change each; a comment on the code starts with `path:line`.
+    pub items: Vec<String>,
+}
+
+async fn open_pr(
+    deployment: &DeploymentImpl,
+    repo_id: Uuid,
+    issue_number: i64,
+) -> Result<(Uuid, i64), ApiError> {
+    change_requests::open_pr_of_issue(&deployment.db().pool, repo_id, issue_number)
+        .await?
+        .ok_or_else(|| ApiError::Conflict("The issue has no open PR that takes changes".into()))
+}
+
+async fn request_changes(
+    State(deployment): State<DeploymentImpl>,
+    Path((repo_id, issue_number)): Path<(Uuid, i64)>,
+    axum::Json(req): axum::Json<RequestChangesRequest>,
+) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
+    let items: Vec<String> = req
+        .items
+        .iter()
+        .map(|i| i.trim().to_string())
+        .filter(|i| !i.is_empty())
+        .collect();
+    if items.is_empty() {
+        return Err(ApiError::BadRequest("No changes to ask for".into()));
+    }
+    let target = open_pr(&deployment, repo_id, issue_number).await?;
+    if !change_requests::request(
+        deployment.config(),
+        deployment.db(),
+        deployment.container(),
+        repo_id,
+        target,
+        &items,
+    )
+    .await?
+    {
+        return Err(ApiError::Conflict(
+            "The agent's session could not be resumed".into(),
+        ));
+    }
+    Ok(ResponseJson(ApiResponse::success(())))
+}
+
+async fn stop_changes(
+    State(deployment): State<DeploymentImpl>,
+    Path((repo_id, issue_number)): Path<(Uuid, i64)>,
+) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
+    let (workspace_id, _) = open_pr(&deployment, repo_id, issue_number).await?;
+    change_requests::stop(deployment.db(), deployment.container(), workspace_id).await?;
+    Ok(ResponseJson(ApiResponse::success(())))
+}
+
+/// "Listo, revisar": QA and the reviewer look at the changes once.
+async fn review_changes(
+    State(deployment): State<DeploymentImpl>,
+    Path((repo_id, issue_number)): Path<(Uuid, i64)>,
+) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
+    let (workspace_id, _) = open_pr(&deployment, repo_id, issue_number).await?;
+    if !change_requests::release(&deployment.db().pool, workspace_id).await? {
+        return Err(ApiError::Conflict("The agent is still working".into()));
+    }
+    deployment.trigger_pr_poll();
+    Ok(ResponseJson(ApiResponse::success(())))
 }
 
 async fn get_issue_phases(

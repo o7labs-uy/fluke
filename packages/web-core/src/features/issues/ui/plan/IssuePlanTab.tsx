@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { phaseKindLabel } from '@/features/issues/lib/phaseLabel';
 import type { IssuePhase, IssuePlanResponse } from 'shared/types';
@@ -31,6 +31,26 @@ function defaultSelection(phases: IssuePhase[]) {
   return done ? phaseKey(done) : null;
 }
 
+/**
+ * While the user is still asking for changes, everything that comes before
+ * the merge waits for them: one card, as in pedir-cambios.html.
+ */
+function collapseHeld(plan: IssuePlanResponse): IssuePhase[] {
+  const state = plan.changes?.state;
+  const at = plan.phases.findLastIndex((p) => p.kind === 'changes');
+  if (at < 0 || (state !== 'working' && state !== 'unreviewed'))
+    return plan.phases;
+  const next = plan.phases[at + 1];
+  const waiting = plan.phases.slice(at + 1, -1);
+  if (!waiting.length || waiting.some((p) => p.state !== 'pending'))
+    return plan.phases;
+  return [
+    ...plan.phases.slice(0, at + 1),
+    { ...next, kind: 'recheck', round: plan.phases[at].round, profile: null },
+    ...plan.phases.slice(-1),
+  ];
+}
+
 const STUCK_KINDS = [
   'question',
   'failed',
@@ -42,33 +62,39 @@ const STUCK_KINDS = [
 
 export function IssuePlanTab({
   plan,
+  children,
   onOpenSession,
   onUnstick,
 }: {
   plan: IssuePlanResponse;
+  /** Between the graph and the detail of the phase. */
+  children?: ReactNode;
   /** Opens the phase's session in the Sesiones tab (#689). */
   onOpenSession: (phaseKey: string) => void;
   onUnstick: () => void;
 }) {
   const { t } = useTranslation('common');
-  const label = usePhaseLabel(plan.phases);
+  const phases = useMemo(() => collapseHeld(plan), [plan]);
+  const label = usePhaseLabel(phases);
   const [selected, setSelected] = useState<string | null>(() =>
-    defaultSelection(plan.phases)
+    defaultSelection(phases)
   );
   useEffect(() => {
-    if (!selected || !plan.phases.some((p) => phaseKey(p) === selected)) {
-      setSelected(defaultSelection(plan.phases));
+    if (!selected || !phases.some((p) => phaseKey(p) === selected)) {
+      setSelected(defaultSelection(phases));
     }
-  }, [plan.phases, selected]);
-  const phase = plan.phases.find((p) => phaseKey(p) === selected);
+  }, [phases, selected]);
+  const phase = phases.find((p) => phaseKey(p) === selected);
 
   return (
     <div className="grid gap-3.5">
       <PhaseGraph
-        phases={plan.phases}
+        phases={phases}
+        commits={plan.changes?.commits}
         selected={selected}
         onSelect={setSelected}
       />
+      {children}
       <div
         className={cn(
           'grid gap-3.5',

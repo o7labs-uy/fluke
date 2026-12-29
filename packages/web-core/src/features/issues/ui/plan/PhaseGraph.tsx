@@ -48,11 +48,13 @@ export const phaseKey = (p: IssuePhase) => `${p.kind}-${p.round}`;
 export function usePhaseLabel(phases: IssuePhase[]) {
   const { t } = useTranslation('common');
   const order = [...new Set(phases.map((p) => p.kind))].filter(
-    (k) => k !== 'origin' && k !== 'merge'
+    (k) => !['origin', 'merge', 'changes', 'recheck'].includes(k)
   );
   return (p: IssuePhase) => {
     if (p.kind === 'origin') return t('issues.plan.phases.origin');
     if (p.kind === 'merge') return t('issues.plan.phases.end');
+    if (p.kind === 'changes') return t('issues.plan.asked.phaseYours');
+    if (p.kind === 'recheck') return t('issues.plan.asked.phaseNew');
     if (p.kind === 'dev' && p.round > 1) return t('issues.plan.phases.loop');
     return t('issues.plan.phases.phaseN', { n: order.indexOf(p.kind) + 1 });
   };
@@ -60,10 +62,13 @@ export function usePhaseLabel(phases: IssuePhase[]) {
 
 export function PhaseGraph({
   phases,
+  commits = 0,
   selected,
   onSelect,
 }: {
   phases: IssuePhase[];
+  /** Commits of the user's open round, for the review it waits for. */
+  commits?: number;
   selected: string | null;
   onSelect: (key: string) => void;
 }) {
@@ -243,11 +248,15 @@ export function PhaseGraph({
                     BADGE_CLASS[p.state]
                   )}
                 >
-                  {t(`issues.plan.phases.state.${p.state}`)}
+                  {p.kind === 'recheck'
+                    ? t('issues.plan.asked.whenYouSay')
+                    : t(`issues.plan.phases.state.${p.state}`)}
                 </span>
               </span>
               <b className="text-[13.5px] font-semibold text-high">
                 {phaseKindLabel(t, p.kind, p.profile)}
+                {(p.kind === 'changes' || p.kind === 'recheck') &&
+                  ` · r${p.round}`}
               </b>
               {p.profile && (
                 <span className="font-mono text-[11px] text-normal">
@@ -257,6 +266,13 @@ export function PhaseGraph({
               <span className="text-[11.5px] text-normal">
                 {(p.kind === 'dev' || p.kind === 'review') &&
                   t('issues.plan.phases.round', { n: p.round })}
+                {p.kind === 'changes' &&
+                  t('issues.plan.asked.yourRequests', {
+                    count: p.output?.split('\n').length ?? 0,
+                  })}
+                {p.kind === 'recheck' &&
+                  commits > 0 &&
+                  t('issues.plan.asked.onlyCommits', { count: commits })}
                 {p.kind === 'merge' && t('issues.plan.phases.mergeSub')}
               </span>
               {p.steps.length > 0 && (

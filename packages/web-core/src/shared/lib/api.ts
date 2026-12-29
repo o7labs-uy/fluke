@@ -126,6 +126,7 @@ import {
   UpdateMissionRequest,
   MilestoneRun,
   IssueBlockerEntry,
+  RequestChangesRequest,
   UnstickRequest,
   IssuePlanResponse,
   GithubMilestone,
@@ -2000,9 +2001,15 @@ export const repoIssuesApi = {
    * Merge an approved PR on GitHub (#798). Method and branch deletion come
    * from Settings on the server; a 409 carries the reason it was refused.
    */
-  mergePullRequest: async (repoId: string, prNumber: number): Promise<void> => {
+  mergePullRequest: async (
+    repoId: string,
+    prNumber: number,
+    includeUnreviewed = false
+  ): Promise<void> => {
     const response = await makeRequest(
-      `/api/repos/${encodeURIComponent(repoId)}/pull-requests/${prNumber}/merge`,
+      `/api/repos/${encodeURIComponent(repoId)}/pull-requests/${prNumber}/merge${
+        includeUnreviewed ? '?include_unreviewed=true' : ''
+      }`,
       { method: 'POST' }
     );
     return handleApiResponse<void>(response);
@@ -3110,6 +3117,33 @@ export const issuePhasesApi = {
     const response = await makeRequest(
       `/api/repos/${encodeURIComponent(repoId)}/issues/${issueNumber}/unstick`,
       { method: 'POST', body: JSON.stringify(body) }
+    );
+    await handleApiResponse<void>(response);
+  },
+  /** "Pedir cambios": sends them to the issue's agent, or queues them. */
+  requestChanges: async (
+    repoId: string,
+    issueNumber: number,
+    body: RequestChangesRequest
+  ): Promise<void> => {
+    const response = await makeRequest(
+      `/api/repos/${encodeURIComponent(repoId)}/issues/${issueNumber}/changes`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+    await handleApiResponse<void>(response);
+  },
+  stopChanges: async (repoId: string, issueNumber: number): Promise<void> => {
+    const response = await makeRequest(
+      `/api/repos/${encodeURIComponent(repoId)}/issues/${issueNumber}/changes/stop`,
+      { method: 'POST' }
+    );
+    await handleApiResponse<void>(response);
+  },
+  /** "Listo, revisar": QA and the reviewer look at the changes once. */
+  reviewChanges: async (repoId: string, issueNumber: number): Promise<void> => {
+    const response = await makeRequest(
+      `/api/repos/${encodeURIComponent(repoId)}/issues/${issueNumber}/changes/review`,
+      { method: 'POST' }
     );
     await handleApiResponse<void>(response);
   },

@@ -1620,7 +1620,8 @@ impl WorkerTask {
         .await
     }
 
-    /// How many gate tasks of `kind` failed a PR.
+    /// How many gate tasks of `kind` failed a PR, since the user last sent
+    /// their own changes to review.
     pub async fn count_failed_gates_for_pr(
         pool: &SqlitePool,
         repo_id: Uuid,
@@ -1629,7 +1630,10 @@ impl WorkerTask {
     ) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT COUNT(*) FROM worker_tasks
-              WHERE repo_id = ?1 AND issue_number = ?2 AND kind = ?3 AND qa_verdict = 'fail'",
+              WHERE repo_id = ?1 AND issue_number = ?2 AND kind = ?3 AND qa_verdict = 'fail'
+                AND created_at > COALESCE((SELECT MAX(c.released_at) FROM change_requests c
+                                         JOIN pull_requests p ON p.workspace_id = c.workspace_id
+                                        WHERE p.repo_id = ?1 AND p.pr_number = ?2), '')",
         )
         .bind(repo_id)
         .bind(pr_number)

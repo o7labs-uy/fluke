@@ -20,7 +20,7 @@ const STATE_TEXT: Record<string, string> = {
 };
 
 /** Phases that can run more than once, besides the gates of profiles. */
-const ROUND_KINDS = ['dev', 'review', 'test', 'quality', 'security'];
+const ROUND_KINDS = ['dev', 'review', 'test', 'quality', 'security', 'changes'];
 
 export function IssueSessionsTab({
   phases,

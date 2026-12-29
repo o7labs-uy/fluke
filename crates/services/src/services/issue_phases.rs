@@ -10,6 +10,7 @@
 //! the rows.
 
 use db::models::{
+    change_request::{ChangeRequest, REVIEW_APPROVED, REVIEW_HELD},
     worker::{self, ROLE_DESIGNER},
     worker_task,
 };
@@ -18,7 +19,10 @@ use sqlx::{FromRow, SqlitePool};
 use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::services::qa_phases::{self, Gate};
+use crate::services::{
+    change_requests,
+    qa_phases::{self, Gate},
+};
 
 /// Phase templates (#687). `none`: the issue has no `fluke:plan` block and
 /// keeps today's flow (Desarrollo → Review → Merge).
@@ -38,7 +42,8 @@ pub struct IssuePhaseStep {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct IssuePhase {
     /// `origin | design | arch | tdd | dev | docs | test | quality |
-    /// security | review | merge`.
+    /// security | review | changes | merge`. `changes` is a round the user
+    /// asked for.
     pub kind: String,
     /// 1-based round for `dev`, `review` and the gates; 1 for the rest.
     #[ts(type = "number")]
@@ -68,6 +73,41 @@ pub struct IssuePlanResponse {
     pub phases: Vec<IssuePhase>,
     /// Why the issue needs a person right now, if it does (#694).
     pub blocker: Option<IssueBlocker>,
+    /// Changes the user can ask for or asked for, once there is a PR.
+    pub changes: Option<IssueChanges>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct IssueChangeItem {
+    pub text: String,
+    /// `queued | running | done | stopped`.
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct IssueChangeRound {
+    #[ts(type = "number")]
+    pub round: i64,
+    pub items: Vec<IssueChangeItem>,
+}
+
+/// Where the PR of the issue stands for the person ("Pedir cambios").
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct IssueChanges {
+    /// `working` (the agent is on the user's changes) | `unreviewed` |
+    /// `reviewing` (the user's changes) | `in_review` | `approved` | `merged`.
+    pub state: String,
+    /// Whether the agent's workspace can still take changes.
+    pub can_request: bool,
+    /// The PR had an approval before the changes: it can be merged anyway.
+    pub approved: bool,
+    /// Commits of the open round.
+    #[ts(type = "number")]
+    pub commits: i64,
+    pub ci_status: Option<String>,
+    pub mergeable: Option<String>,
+    /// Newest first.
+    pub rounds: Vec<IssueChangeRound>,
 }
 
 /// Why an issue needs a person (fluke v2, F4, #694). Derived on read from
@@ -336,6 +376,9 @@ pub struct RoundRow {
 pub struct PrInfo {
     pub number: i64,
     pub url: String,
+    pub workspace_id: Uuid,
+    pub ci_status: Option<String>,
+    pub mergeable: Option<String>,
     pub merged: bool,
     /// Workspace of the PR while GitHub reports it conflicting with its base
     /// and no agent is working there.
@@ -502,6 +545,146 @@ pub fn build_phases(
     phases
 }
 
+/// Insert the rounds the user asked for (`changes`) where they happened: each
+/// one before the review that came after it. An open round keeps a pending
+/// review in front of the merge, since an earlier approval does not cover it.
+pub fn add_change_phases(mut phases: Vec<IssuePhase>, rows: &[ChangeRequest]) -> Vec<IssuePhase> {
+    let Some(last) = rows.last() else {
+        return phases;
+    };
+    let dev = phases.iter().rfind(|p| p.kind == "dev").cloned();
+    let open = last.review_state != REVIEW_APPROVED;
+    let held = rows.iter().any(|r| r.review_state == REVIEW_HELD);
+    let merging = phases
+        .last()
+        .is_some_and(|p| p.kind == "merge" && p.state == "done");
+    if open && !merging {
+        // The automatic fix does not run while the user drives the changes.
+        if held {
+            phases.retain(|p| p.kind != "dev" || p.round == 1 || p.state != "pending");
+        }
+        let sent = rows.iter().filter_map(|r| r.released_at.as_deref()).max();
+        let reviewed_since = phases.iter().any(|p| {
+            p.kind == "review"
+                && (p.state == "pending" || (!held && p.started_at.as_deref() >= sent))
+        });
+        if !reviewed_since
+            && rows
+                .iter()
+                .any(|r| r.round == last.round && r.commits > 0 || r.live || r.queued())
+        {
+            let round = phases.iter().filter(|p| p.kind == "review").count() as i64 + 1;
+            phases.insert(phases.len() - 1, pending("review", round));
+        }
+    }
+    let mut rounds: Vec<i64> = rows.iter().map(|r| r.round).collect();
+    rounds.dedup();
+    for round in rounds {
+        let of: Vec<&ChangeRequest> = rows.iter().filter(|r| r.round == round).collect();
+        let running = of.iter().any(|r| r.live || r.queued());
+        let items: Vec<String> = of.iter().flat_map(|r| r.items()).collect();
+        let started = of[0].created_at.clone();
+        let phase = IssuePhase {
+            state: if running { "active" } else { "done" }.to_string(),
+            profile: dev.as_ref().and_then(|d| d.profile.clone()),
+            role: dev.as_ref().and_then(|d| d.role.clone()),
+            workspace_id: Some(of[0].workspace_id),
+            finished_at: of
+                .last()
+                .filter(|_| !running)
+                .and_then(|r| r.finished_at.clone()),
+            output: Some(
+                items
+                    .iter()
+                    .map(|i| format!("- {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            started_at: Some(started.clone()),
+            ..pending("changes", round)
+        };
+        let at = phases
+            .iter()
+            .position(|p| {
+                p.kind == "review"
+                    && p.started_at
+                        .as_deref()
+                        .is_none_or(|s| s >= started.as_str())
+            })
+            .unwrap_or(phases.len() - 1);
+        phases.insert(at, phase);
+    }
+    phases
+}
+
+/// The PR as the person sees it, from the task's status and the rounds they
+/// asked for. `approved_before`: the last review approved it, so the next one
+/// looks only at their changes (`change_requests::scope_note`).
+pub fn issue_changes(
+    rows: &[ChangeRequest],
+    task_status: Option<&str>,
+    merged: bool,
+    can_request: bool,
+    approved_before: bool,
+) -> IssueChanges {
+    let open = |r: &&ChangeRequest| r.review_state != REVIEW_APPROVED;
+    let commits = rows
+        .iter()
+        .filter(open)
+        .map(|r| r.commits)
+        .max()
+        .unwrap_or(0);
+    let approved = task_status == Some(worker_task::STATUS_APPROVED);
+    let state = if merged {
+        "merged"
+    } else if rows.iter().any(|r| r.live || r.queued()) {
+        "working"
+    } else if rows.iter().any(|r| r.review_state == REVIEW_HELD) {
+        "unreviewed"
+    } else if commits > 0 && approved_before {
+        "reviewing"
+    } else if approved {
+        "approved"
+    } else {
+        "in_review"
+    };
+    let mut rounds: Vec<IssueChangeRound> = Vec::new();
+    for r in rows {
+        let item_state = if r.queued() {
+            "queued"
+        } else if r.live {
+            "running"
+        } else if r.process_id.is_none()
+            || matches!(r.process_status.as_deref(), Some("failed" | "killed"))
+        {
+            "stopped"
+        } else {
+            "done"
+        };
+        let items = r.items().into_iter().map(|text| IssueChangeItem {
+            text,
+            state: item_state.to_string(),
+        });
+        match rounds.last_mut().filter(|x| x.round == r.round) {
+            Some(round) => round.items.extend(items),
+            None => rounds.push(IssueChangeRound {
+                round: r.round,
+                items: items.collect(),
+            }),
+        }
+    }
+    rounds.reverse();
+    IssueChanges {
+        state: state.to_string(),
+        can_request,
+        approved,
+        commits,
+        ci_status: None,
+        mergeable: None,
+        rounds,
+    }
+}
+
 /// Insert the phases of the plan (#687): the phases before development
 /// (`pre`, in order, each with its task if it ran) right before it, and
 /// every gate run before the review that followed it. When the next review
@@ -664,19 +847,22 @@ pub async fn load_issue_plan(
     let mut pr: Option<PrInfo> = None;
     for t in tasks.iter().rev() {
         let Some(ws) = t.workspace_id else { continue };
-        let row: Option<(i64, String, String, Option<String>)> = sqlx::query_as(
-            "SELECT pr_number, pr_url, pr_status, pr_mergeable FROM pull_requests
+        let row: Option<(i64, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT pr_number, pr_url, pr_status, pr_mergeable, pr_ci_status FROM pull_requests
               WHERE workspace_id = ?1 ORDER BY created_at DESC LIMIT 1",
         )
         .bind(ws)
         .fetch_optional(pool)
         .await?;
-        if let Some((number, url, status, mergeable)) = row {
+        if let Some((number, url, status, mergeable, ci_status)) = row {
             let conflicting = status == "open" && mergeable.as_deref() == Some("conflicting");
             let busy = conflicting && agent_running(pool, ws).await?;
             pr = Some(PrInfo {
                 number,
                 url,
+                workspace_id: ws,
+                ci_status,
+                mergeable,
                 merged: status == "merged",
                 conflict_ws: (conflicting && !busy).then_some(ws),
             });
@@ -713,7 +899,12 @@ pub async fn load_issue_plan(
         reviewers.extend(row);
     }
 
-    let mut phases = build_phases(&tasks, &rounds, &reviewers, pr.as_ref(), issue_closed);
+    let asked = match &pr {
+        Some(p) => ChangeRequest::list(pool, p.workspace_id).await?,
+        None => Vec::new(),
+    };
+    let phases = build_phases(&tasks, &rounds, &reviewers, pr.as_ref(), issue_closed);
+    let mut phases = add_change_phases(phases, &asked);
 
     let template = qa_phases::plan_template(issue_body);
     let (wanted_pre, plan_gates) = match &template {
@@ -780,16 +971,53 @@ pub async fn load_issue_plan(
             Some(ws) => running_since(pool, ws, stuck_minutes).await?,
             None => None,
         };
+        // The review budget starts again when the user sends their own
+        // changes, and a verdict from before them is not theirs to unblock.
+        let held = asked.iter().any(|r| r.review_state == REVIEW_HELD);
+        let sent = asked.iter().filter_map(|r| r.released_at.as_deref()).max();
+        let counted: Vec<RoundRow> = rounds
+            .iter()
+            .filter(|r| !held && sent.is_none_or(|s| r.created_at.as_str() > s))
+            .cloned()
+            .collect();
         let all: Vec<&TaskRow> = tasks.iter().chain(&reviewers).chain(&gate_tasks).collect();
         pick_blocker(
             &mut phases,
             &all,
             pr.as_ref(),
-            &rounds,
+            &counted,
             max_rounds,
             since,
             stuck_minutes,
         )
+    };
+
+    let changes = match &pr {
+        Some(p) => {
+            let status = tasks
+                .iter()
+                .rfind(|t| t.workspace_id == Some(p.workspace_id))
+                .map(|t| t.status.as_str());
+            let approved_before = rounds
+                .iter()
+                .rfind(|r| r.kind == "review" && r.status == "submitted")
+                .is_some_and(|r| r.verdict.as_deref() == Some("approve"));
+            let can_request = change_requests::open_pr_of_issue(pool, repo_id, issue_number)
+                .await?
+                .is_some_and(|(ws, _)| ws == p.workspace_id);
+            Some(IssueChanges {
+                ci_status: p.ci_status.clone(),
+                mergeable: p.mergeable.clone(),
+                ..issue_changes(
+                    &asked,
+                    status,
+                    p.merged || issue_closed,
+                    can_request,
+                    approved_before,
+                )
+            })
+        }
+        None => None,
     };
 
     Ok(IssuePlanResponse {
@@ -803,6 +1031,7 @@ pub async fn load_issue_plan(
         pr_number: pr.as_ref().map(|p| p.number),
         phases,
         blocker,
+        changes,
     })
 }
 
@@ -852,6 +1081,80 @@ mod tests {
 
     fn s(k: &str, r: i64, st: &str) -> (String, i64, String) {
         (k.to_string(), r, st.to_string())
+    }
+
+    fn asked(round: i64, review_state: &str, status: Option<&str>) -> ChangeRequest {
+        let queued = status.is_none();
+        ChangeRequest {
+            id: Uuid::new_v4(),
+            workspace_id: Uuid::new_v4(),
+            round,
+            items: r#"["el botón a la derecha"]"#.to_string(),
+            process_id: (!queued).then(Uuid::new_v4),
+            base_sha: Some("base".into()),
+            commits: if status == Some("completed") { 2 } else { 0 },
+            review_state: review_state.to_string(),
+            created_at: "2026-10-01 13:00:00".to_string(),
+            finished_at: (status == Some("completed")).then(|| "2026-10-01 13:10:00".to_string()),
+            released_at: (review_state != "held").then(|| "2026-10-01 13:20:00".to_string()),
+            process_status: status.map(str::to_string),
+            live: status == Some("running"),
+        }
+    }
+
+    #[test]
+    fn changes_asked_after_the_approval_wait_for_their_own_review() {
+        let dev = task(ROLE_DEVELOPER, None, "approved");
+        let reviewer = task("reviewer", None, "done");
+        let mut rounds = vec![round(
+            "review",
+            "submitted",
+            Some("approve"),
+            Some(reviewer.id),
+        )];
+        let base = build_phases(&[dev.clone()], &rounds, &[reviewer.clone()], None, false);
+        let with =
+            |rows: &[ChangeRequest]| kinds(&add_change_phases(base.clone(), rows))[2..].to_vec();
+        let state = |rows: &[ChangeRequest], st: &str| {
+            issue_changes(rows, Some(st), false, true, true).state
+        };
+
+        let rows = [asked(2, "held", Some("running"))];
+        assert_eq!(
+            with(&rows),
+            vec![
+                s("review", 1, "done"),
+                s("changes", 2, "active"),
+                s("review", 2, "pending"),
+                s("merge", 1, "pending")
+            ]
+        );
+        assert_eq!(state(&rows, "approved"), "working");
+        assert_eq!(state(&[asked(2, "held", None)], "approved"), "working");
+        assert_eq!(
+            state(&[asked(2, "held", Some("completed"))], "approved"),
+            "unreviewed"
+        );
+        let rows = [asked(2, "released", Some("completed"))];
+        assert_eq!(state(&rows, "in_review"), "reviewing");
+        assert_eq!(with(&rows)[2], s("review", 2, "pending"));
+        // Approved again: nothing is pending but the merge.
+        let rows = [asked(2, "approved", Some("completed"))];
+        assert_eq!(state(&rows, "approved"), "approved");
+        rounds.push(RoundRow {
+            created_at: "2026-10-01 13:30:00".into(),
+            ..round("review", "submitted", Some("approve"), None)
+        });
+        let base = build_phases(&[dev], &rounds, &[reviewer], None, false);
+        assert_eq!(
+            kinds(&add_change_phases(base, &rows))[2..],
+            [
+                s("review", 1, "done"),
+                s("changes", 2, "done"),
+                s("review", 2, "done"),
+                s("merge", 1, "pending")
+            ]
+        );
     }
 
     #[test]
@@ -941,6 +1244,9 @@ mod tests {
         let pr = PrInfo {
             number: 1,
             url: "u".into(),
+            workspace_id: Uuid::new_v4(),
+            ci_status: None,
+            mergeable: None,
             merged: true,
             conflict_ws: None,
         };
@@ -1130,6 +1436,9 @@ mod tests {
         PrInfo {
             number: 7,
             url: "u".into(),
+            workspace_id: Uuid::new_v4(),
+            ci_status: None,
+            mergeable: None,
             merged: false,
             conflict_ws: None,
         }
