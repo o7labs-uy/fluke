@@ -1338,6 +1338,12 @@ impl GitService {
         Ok(())
     }
 
+    /// Reconnect linked worktrees after the main repo folder was moved, so
+    /// they keep working (and keep their uncommitted changes).
+    pub fn repair_worktrees(&self, repo_path: &Path) -> Result<(), GitServiceError> {
+        Ok(GitCli::new().worktree_repair(repo_path)?)
+    }
+
     /// Move a worktree to a new location
     pub fn move_worktree(
         &self,

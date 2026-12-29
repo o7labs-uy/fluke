@@ -352,6 +352,18 @@ impl Repo {
         Ok(result.rows_affected())
     }
 
+    /// Point the repo at a new folder. `name` stays: worktree folders use it.
+    pub async fn set_path(pool: &SqlitePool, id: Uuid, path: &Path) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE repos SET path = ?, updated_at = datetime('now', 'subsec') WHERE id = ?",
+        )
+        .bind(path.to_string_lossy().to_string())
+        .bind(id)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn update(
         pool: &SqlitePool,
         id: Uuid,

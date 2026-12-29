@@ -515,7 +515,13 @@
           "helper": "Un nombre amigable para este repositorio."
         },
         "path": {
-          "label": "Ruta del Repositorio"
+          "label": "Ruta del Repositorio",
+          "missingBadge": "falta la carpeta",
+          "missing": "Esta carpeta ya no existe. Si moviste el repositorio, elige su nueva ubicación: se conservan sus misiones y su historial.",
+          "relocate": "Elegir nueva carpeta",
+          "dialogTitle": "Seleccionar la nueva carpeta",
+          "dialogDescription": "Elige la carpeta donde está ahora este repositorio git.",
+          "error": "Error al cambiar la carpeta del repositorio"
         },
         "defaultWorkingDir": {
           "label": "Directorio de Trabajo Predeterminado",
