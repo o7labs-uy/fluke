@@ -172,6 +172,12 @@ impl GitCli {
         Ok(())
     }
 
+    /// Reconnect linked worktrees after the main repo folder was moved.
+    pub fn worktree_repair(&self, repo_path: &Path) -> Result<(), GitCliError> {
+        self.git(repo_path, ["worktree", "repair"])?;
+        Ok(())
+    }
+
     /// Prune stale worktree metadata
     pub fn worktree_prune(&self, repo_path: &Path) -> Result<(), GitCliError> {
         self.git(repo_path, ["worktree", "prune"])?;

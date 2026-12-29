@@ -43,6 +43,9 @@ export interface MachineClient {
   saveConfig: (config: Config) => Promise<Config>;
   listRepos: () => Promise<Repo[]>;
   updateRepo: (repoId: string, data: UpdateRepo) => Promise<Repo>;
+  /** Ids of the repos whose folder was moved or deleted. */
+  listMissingFolderRepos: () => Promise<string[]>;
+  relocateRepo: (repoId: string, path: string) => Promise<Repo>;
   deleteRepo: (repoId: string) => Promise<void>;
   registerRepo: (data: {
     path: string;
@@ -136,6 +139,17 @@ export function createMachineClient(
         await makeMachineRequest(runtime, target, `/api/repos/${repoId}`, {
           method: 'PUT',
           body: JSON.stringify(data),
+        })
+      ),
+    listMissingFolderRepos: async () =>
+      handleApiResponse<string[]>(
+        await makeMachineRequest(runtime, target, '/api/repos/missing-folders')
+      ),
+    relocateRepo: async (repoId, path) =>
+      handleApiResponse<Repo>(
+        await makeMachineRequest(runtime, target, `/api/repos/${repoId}/path`, {
+          method: 'PUT',
+          body: JSON.stringify({ path }),
         })
       ),
     deleteRepo: async (repoId) =>

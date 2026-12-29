@@ -503,7 +503,13 @@
           "helper": "此仓库的友好名称。"
         },
         "path": {
-          "label": "仓库路径"
+          "label": "仓库路径",
+          "missingBadge": "文件夹缺失",
+          "missing": "此文件夹已不存在。如果您移动了仓库，请选择它的新位置：任务和历史记录会保留。",
+          "relocate": "选择新文件夹",
+          "dialogTitle": "选择新文件夹",
+          "dialogDescription": "选择此 git 仓库现在所在的文件夹。",
+          "error": "更改仓库文件夹失败"
         },
         "defaultWorkingDir": {
           "label": "默认工作目录",

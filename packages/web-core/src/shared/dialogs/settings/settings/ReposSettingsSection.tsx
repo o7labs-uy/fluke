@@ -16,6 +16,7 @@ import { machineGithubPublishClient } from '@/shared/lib/machineClient';
 import type { Repo, UpdateRepo } from 'shared/types';
 import { SearchableDropdownContainer } from '@/shared/components/ui-new/containers/SearchableDropdownContainer';
 import { AddRepoDialog } from '@/shared/dialogs/settings/AddRepoDialog';
+import { FolderPickerDialog } from '@/shared/dialogs/shared/FolderPickerDialog';
 import { Button } from '@vibe/ui/components/Button';
 import {
   Dialog,
@@ -163,6 +164,14 @@ export function ReposSettingsSection({
       return machineClient.listRepos();
     },
     enabled: machineClient != null,
+  });
+
+  // Repos whose folder was moved or deleted
+  const { data: missingFolderIds = [] } = useQuery({
+    queryKey: [...reposQueryKey, 'missing-folders'],
+    queryFn: () => machineClient!.listMissingFolderRepos(),
+    enabled: machineClient != null,
+    staleTime: 0,
   });
 
   // Selected repo state - initialize from props if provided
@@ -316,6 +325,38 @@ export function ReposSettingsSection({
     }
   }, [machineClient, queryClient, selectedRepo]);
 
+  const [relocating, setRelocating] = useState(false);
+
+  const handleRelocate = async () => {
+    if (!machineClient || !selectedRepo) return;
+
+    const path = await FolderPickerDialog.show({
+      value: '',
+      title: t('settings.repos.general.path.dialogTitle'),
+      description: t('settings.repos.general.path.dialogDescription'),
+    });
+    if (!path) return;
+
+    setRelocating(true);
+    setError(null);
+    setSuccess(false);
+    try {
+      setSelectedRepo(await machineClient.relocateRepo(selectedRepo.id, path));
+      setSuccess(true);
+      setTimeout(() => setSuccess(false), 3000);
+      // Every view of this repo (branches, remotes, issues) was failing.
+      await queryClient.invalidateQueries();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('settings.repos.general.path.error')
+      );
+    } finally {
+      setRelocating(false);
+    }
+  };
+
   // Handle adding a new repo (local folder path or GitHub clone)
   const handleAddRepo = useCallback(async () => {
     if (!machineClient) {
@@ -452,7 +493,12 @@ export function ReposSettingsSection({
   }
 
   const repoOptions =
-    repos?.map((r) => ({ value: r.id, label: r.display_name })) ?? [];
+    repos?.map((r) => ({
+      value: r.id,
+      label: missingFolderIds.includes(r.id)
+        ? `${r.display_name} (${t('settings.repos.general.path.missingBadge')})`
+        : r.display_name,
+    })) ?? [];
 
   return (
     <>
@@ -560,6 +606,25 @@ export function ReposSettingsSection({
               <div className="text-sm text-low font-mono bg-secondary px-base py-half rounded-sm">
                 {selectedRepo.path}
               </div>
+              {missingFolderIds.includes(selectedRepo.id) && (
+                <div
+                  role="alert"
+                  className="mt-half flex items-center justify-between gap-base text-sm text-error"
+                >
+                  <span>{t('settings.repos.general.path.missing')}</span>
+                  <Button
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={handleRelocate}
+                    disabled={relocating}
+                  >
+                    {relocating && (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    )}
+                    {t('settings.repos.general.path.relocate')}
+                  </Button>
+                </div>
+              )}
             </SettingsField>
 
             <SettingsField
