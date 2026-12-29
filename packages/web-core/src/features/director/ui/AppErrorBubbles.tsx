@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useHostId } from '@/shared/providers/HostIdProvider';
@@ -11,17 +12,28 @@ import {
   useAppErrorsLive,
   ignoreAppError,
   reportAppErrorAsBug,
+  useErrorShellStore,
   useLocalAppErrorsStore,
 } from '../model/useAppErrorsLive';
 
 export function AppErrorNotifications() {
+  useEffect(() => {
+    useErrorShellStore.setState({ mounted: true });
+    return () => useErrorShellStore.setState({ mounted: false });
+  }, []);
   useAppErrorsLive();
   useAppErrorsLive('local');
   return <AppErrorBubbles />;
 }
 
-/** Crash fallback: keep polling local errors without the router/app providers. */
+/** Crash fallback: keep polling local errors without the router/app providers.
+ * When only a page crashed, the shell is still there and shows them itself. */
 export function CrashAppErrorBubbles() {
+  const shellMounted = useErrorShellStore((s) => s.mounted);
+  return shellMounted ? null : <CrashNotifications />;
+}
+
+function CrashNotifications() {
   useAppErrorsLive('local');
   return <AppErrorBubbles localOnly />;
 }

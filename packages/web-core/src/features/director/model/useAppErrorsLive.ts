@@ -15,6 +15,9 @@ type AppErrorsState = Pick<
   | 'setBugReport'
 >;
 
+/** Whether the app shell is mounted and already showing the notices. */
+export const useErrorShellStore = create(() => ({ mounted: false }));
+
 // Local UI notices survive remote navigation and the crash fallback mounting.
 export const useLocalAppErrorsStore = create<AppErrorsState>((set) => ({
   appErrors: [],
