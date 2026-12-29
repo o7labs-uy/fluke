@@ -45,7 +45,9 @@ Download the latest desktop build from [Releases](https://github.com/mdevel-uy/f
 
 - **Windows x64**: `fluke_*_x64-setup.exe` (unsigned: in SmartScreen choose "More info" > "Run anyway")
 - **macOS Apple Silicon**: `fluke_*_aarch64.dmg` (no Intel build yet)
-- **Linux**: no packaged build yet; run from source.
+- **Linux x64**: `fluke_*_x64.AppImage` (run `chmod +x` on it first)
+
+The app downloads new versions in the background and shows an **Update** button to install them.
 
 You also need:
 

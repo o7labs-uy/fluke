@@ -3,17 +3,15 @@
 # Targets:
 #   - Windows x64: cargo-xwin + NSIS cross-compile from ubuntu (as upstream did)
 #   - macOS arm64: native build on a macos runner, .dmg (no Intel build)
+#   - Linux x64: AppImage, built on ubuntu-22.04 for an older glibc baseline
 #
 # macOS signing: if the APPLE_* secrets exist the app is signed with the
 # Developer ID and notarized; otherwise it is ad-hoc signed (opens after
 # "Open Anyway" in System Settings > Privacy & Security). Windows is unsigned.
 #
-# No auto-update: the repo is private, so the updater cannot fetch release
-# assets anonymously. Org members download installers from desktop-v* releases.
-# The updater plugin stays wired: its endpoint in tauri.conf.json must be a
-# valid URL for the app to start, and its checks just fail with a logged
-# warning. To enable updates, publish latest.json somewhere public and point
-# that endpoint there.
+# Auto-update: installed apps poll latest.json in the fixed `desktop-latest`
+# pre-release. It is rewritten only when the version is the highest desktop-v*
+# release, so patching an older line never becomes "Latest" nor the update.
 #
 # Versioning (RD6): manual — the version input is patched into tauri.conf.json
 # at CI time and becomes tag desktop-v<version>. No commit is created.
@@ -62,6 +60,10 @@ jobs:
             os: macos-15
             target: aarch64-apple-darwin
             arch: aarch64
+          - platform: linux-x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            arch: x64
     defaults:
       run:
         shell: bash
@@ -101,7 +103,7 @@ jobs:
             cargo-desktop-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ matrix.target }}-
 
       - name: Cache xwin downloads
-        if: runner.os == 'Linux'
+        if: matrix.platform == 'windows-x86_64'
         uses: actions/cache@v5
         with:
           path: ${{ github.workspace }}/.xwin-cache
@@ -111,14 +113,23 @@ jobs:
         uses: ./.github/actions/setup-node
 
       - name: Install Windows cross-compilation dependencies
-        if: runner.os == 'Linux'
+        if: matrix.platform == 'windows-x86_64'
         run: |
           sudo apt-get update
           DEBIAN_FRONTEND=noninteractive sudo apt-get install -y \
             clang libclang-dev lld llvm nasm cmake ninja-build nsis
 
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          sudo apt-get update
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y \
+            clang libclang-dev cmake nasm patchelf file xdg-utils \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev
+
       - name: Install cargo-xwin
-        if: runner.os == 'Linux'
+        if: matrix.platform == 'windows-x86_64'
         uses: taiki-e/cache-cargo-install-action@34ce5120836e5f9f1508d8713d7fdea0e8facd6f # v3.0.1
         with:
           tool: cargo-xwin
@@ -183,29 +194,38 @@ jobs:
 
       - name: Build Tauri app
         run: |
-          if [[ "${{ runner.os }}" == "Linux" ]]; then
-            cargo tauri build --runner cargo-xwin --target ${{ matrix.target }} --bundles nsis --ci
-          else
-            cargo tauri build --target ${{ matrix.target }} --bundles app,dmg --ci
-          fi
+          case "${{ matrix.platform }}" in
+            windows-*) cargo tauri build --runner cargo-xwin --target ${{ matrix.target }} --bundles nsis --ci ;;
+            darwin-*) cargo tauri build --target ${{ matrix.target }} --bundles app,dmg --ci ;;
+            linux-*) cargo tauri build --target ${{ matrix.target }} --bundles appimage --ci ;;
+          esac
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       # GitHub release assets are flat and normalize spaces: stable names.
-      - name: Collect installer
+      # The updater artifact is the installer itself on Windows and Linux, and
+      # the .app.tar.gz on macOS. Its .sig is saved as <platform>.sig.
+      - name: Collect installer and updater artifact
         run: |
           BUNDLE="target/${{ matrix.target }}/release/bundle"
-          if [[ "${{ runner.os }}" == "Linux" ]]; then
-            SRC=$(find "$BUNDLE" -name "*-setup.exe" | head -1); EXT="-setup.exe"
-          else
-            SRC=$(find "$BUNDLE" -name "*.dmg" | head -1); EXT=".dmg"
-          fi
-          if [ -z "$SRC" ]; then
-            echo "No installer in $BUNDLE"; find "$BUNDLE" -maxdepth 2; exit 1
-          fi
+          NAME="fluke_${{ inputs.version }}_${{ matrix.arch }}"
           mkdir -p dist-release
-          cp "$SRC" "dist-release/fluke_${{ inputs.version }}_${{ matrix.arch }}${EXT}"
+          collect() {
+            local src
+            src=$(find "$BUNDLE" -name "$1" | head -1)
+            if [ -z "$src" ]; then
+              echo "No $1 in $BUNDLE"; find "$BUNDLE" -maxdepth 2; exit 1
+            fi
+            cp "$src" "dist-release/$2"
+          }
+          case "${{ matrix.platform }}" in
+            windows-*) UPDATE="-setup.exe" ;;
+            darwin-*) UPDATE=".app.tar.gz"; collect "*.dmg" "$NAME.dmg" ;;
+            linux-*) UPDATE=".AppImage" ;;
+          esac
+          collect "*$UPDATE" "$NAME$UPDATE"
+          collect "*$UPDATE.sig" "${{ matrix.platform }}.sig"
           ls -la dist-release
 
       - name: Upload build artifacts
@@ -217,7 +237,6 @@ jobs:
 
   release:
     needs: build
-    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -229,7 +248,35 @@ jobs:
           path: dist-release
           merge-multiple: true
 
+      - name: Generate latest.json
+        env:
+          V: ${{ inputs.version }}
+          BASE: https://github.com/${{ github.repository }}/releases/download/desktop-v${{ inputs.version }}
+        run: |
+          jq -n \
+            --arg v "$V" --arg base "$BASE" --arg date "$(date -u +%FT%TZ)" \
+            --rawfile win dist-release/windows-x86_64.sig \
+            --rawfile mac dist-release/darwin-aarch64.sig \
+            --rawfile linux dist-release/linux-x86_64.sig \
+            '{
+              version: $v,
+              notes: "fluke Desktop v\($v)",
+              pub_date: $date,
+              platforms: {
+                "windows-x86_64": {url: "\($base)/fluke_\($v)_x64-setup.exe", signature: $win},
+                "darwin-aarch64": {url: "\($base)/fluke_\($v)_aarch64.app.tar.gz", signature: $mac},
+                "linux-x86_64": {url: "\($base)/fluke_\($v)_x64.AppImage", signature: $linux}
+              }
+            }' > latest.json
+          rm dist-release/*.sig
+          # Every announced URL must be an asset of this release.
+          jq -r '.platforms[].url' latest.json | while read -r url; do
+            test -f "dist-release/${url##*/}" || { echo "Missing ${url##*/}"; exit 1; }
+          done
+          cat latest.json
+
       - name: Create release desktop-v${{ inputs.version }}
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -240,14 +287,24 @@ jobs:
           - Windows x64: `fluke_*_x64-setup.exe` (sin firma: en SmartScreen elegir "Más información" > "Ejecutar de todas formas").
           - macOS Apple Silicon: `fluke_*_aarch64.dmg` (no hay build para Intel).
             Si macOS indica que no puede verificar la app: Configuración del Sistema > Privacidad y seguridad > "Abrir igualmente".
+          - Linux x64: `fluke_*_x64.AppImage` (darle permiso de ejecución con `chmod +x`).
 
           Si tenés instalada una versión anterior al rename a fluke (identificador `uy.mdevel.mkanban`): desinstalarla e instalar esta.
           El identificador ahora es `uy.mdevel.fluke`, así que el SO la trata como otra app y la configuración local no se migra.
 
-          Sin auto-update: para actualizar, bajar el instalador de la versión nueva e instalar encima.
+          La app descarga sola las versiones nuevas y muestra el botón Update para instalarlas.
           EOF
+          HIGHEST=$({ gh release list --limit 200 --json tagName --jq '.[].tagName | select(startswith("desktop-v")) | ltrimstr("desktop-v")'; echo "$V"; } | sort -V | tail -1)
+          LATEST=false
+          if [ "$HIGHEST" = "$V" ]; then LATEST=true; fi
           gh release create "desktop-v$V" \
             --target "${{ github.sha }}" \
             --title "fluke Desktop v$V" \
             --notes-file notes.md \
+            --latest=$LATEST \
             dist-release/*
+          if [ "$LATEST" = true ]; then
+            gh release upload desktop-latest latest.json --clobber
+          else
+            echo "v$HIGHEST is newer: not marked as Latest, latest.json untouched"
+          fi
