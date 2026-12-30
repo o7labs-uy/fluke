@@ -687,10 +687,15 @@ async fn deliver_events(deployment: &DeploymentImpl) -> Result<(), ApiError> {
         return Ok(());
     };
     // Routine is for the UI; the guard's own mission events are Fluke's.
-    let worth: Vec<FlukeEvent> = events
-        .into_iter()
-        .filter(|e| director::wakes_fluke(e) && e.subject_id != Some(guard.mission_id))
-        .collect();
+    let mut worth: Vec<FlukeEvent> = Vec::new();
+    for e in events {
+        if director::wakes_fluke(&e)
+            && e.subject_id != Some(guard.mission_id)
+            && !e.is_desk(pool).await?
+        {
+            worth.push(e);
+        }
+    }
     if worth.is_empty() {
         FlukeGuard::advance(pool, last, false).await?;
         return Ok(());

@@ -1058,6 +1058,31 @@
     "agentRunning": "The agent is still ending its turn. Try again in a moment."
   },
   "issues": {
+    "analyst": {
+      "title": "Ask the Analyst",
+      "description": "The Analyst turns your request for {{repo}} into issues inside a milestone. You run them from Issues.",
+      "placeholder": "What do you need? One idea or a whole feature.",
+      "addImage": "Add image",
+      "removeImage": "Remove {{name}}",
+      "uploadFailed": "An image could not be uploaded. Try again.",
+      "noAnalyst": "There is no active Analyst. Create or activate one in Profiles.",
+      "send": "Send",
+      "sent": "Request sent to the Analyst",
+      "requests": "Requests to the Analyst",
+      "view": "View conversation",
+      "hide": "Hide",
+      "answer": "Answer",
+      "retry": "Retry",
+      "stop": "Stop",
+      "remove": "Remove",
+      "status": {
+        "queued": "Queued",
+        "in_progress": "Creating issues",
+        "waiting_user": "Needs your answer",
+        "done": "Done",
+        "failed": "Failed"
+      }
+    },
     "title": "Issues",
     "refresh": "Refresh",
     "refreshing": "Refreshing...",

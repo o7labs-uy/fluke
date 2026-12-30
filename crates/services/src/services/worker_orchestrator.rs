@@ -1531,6 +1531,22 @@ async fn hook_agent_actions(
         }
     };
 
+    // New issues only reach the local mirror on a sync: without it the user
+    // would have to refresh by hand to see what the Analyst just created.
+    if drain_result.done > 0
+        && actions.iter().any(|a| {
+            matches!(
+                a,
+                agent_actions_ingest::AgentActionDeclaration::CreateIssue { .. }
+            )
+        })
+        && let Err(e) = RepoIssuesService::new()
+            .sync(pool, &git::GitService::new(), repo.id)
+            .await
+    {
+        warn!(task_id = %task_id, "issue mirror sync after the agent actions failed: {e}");
+    }
+
     if drain_result.failed > 0 {
         // Build the failure reason from the first `failed` row (per spec).
         let rows = AgentAction::find_by_task_id(pool, task_id).await?;

@@ -1031,6 +1031,27 @@ fn gh_output_failure(context: &str, output: &std::process::Output) -> ExecutorFa
     ExecutorFailure { kind, message }
 }
 
+/// The repo's current `owner/repo`, following a rename or transfer. `gh api`
+/// follows GitHub's redirect on GET but not on writes: with an `origin` that
+/// still has the old name, every POST dies with `gh: HTTP 307`. Falls back to
+/// the given name, so the write itself reports whatever is wrong.
+pub(crate) async fn canonical_repo(owner_repo: &str, pat: Option<&str>) -> String {
+    let path = format!("repos/{owner_repo}");
+    match run_gh_with_stdin(&["api", &path, "--jq", ".full_name"], None, pat).await {
+        Ok(out) if out.status.success() => canonical_or(owner_repo, &out.stdout),
+        _ => owner_repo.to_string(),
+    }
+}
+
+fn canonical_or(owner_repo: &str, stdout: &[u8]) -> String {
+    let name = String::from_utf8_lossy(stdout).trim().to_string();
+    if name.split('/').filter(|s| !s.is_empty()).count() == 2 {
+        name
+    } else {
+        owner_repo.to_string()
+    }
+}
+
 /// POST `/repos/{nwo}/milestones` via `gh api --input -` with a JSON body so
 /// newlines / markdown in `description` survive untouched. Captures the new
 /// milestone's `number` (needed by placeholder resolution) and `html_url`.
@@ -1043,6 +1064,7 @@ async fn run_gh_create_milestone(
     let body =
         serde_json::to_vec(&serde_json::json!({ "title": title, "description": description }))
             .expect("serde_json cannot fail on a String map");
+    let owner_repo = canonical_repo(owner_repo, pat).await;
     let api_path = format!("repos/{owner_repo}/milestones");
     let output = run_gh_with_stdin(
         &["api", &api_path, "--method", "POST", "--input", "-"],
@@ -1080,6 +1102,7 @@ async fn run_gh_create_issue(
     milestone_number: Option<i64>,
     pat: Option<&str>,
 ) -> Result<ExecutedAction, ExecutorFailure> {
+    let owner_repo = &canonical_repo(owner_repo, pat).await;
     // The REST create endpoint drops unknown labels without failing, which
     // would strip the `feature:` / `wave:` grouping off a brand-new issue.
     ensure_labels_exist(owner_repo, labels, pat).await?;
@@ -1398,6 +1421,7 @@ async fn run_gh_add_labels(
     labels: &[String],
     pat: Option<&str>,
 ) -> Result<ExecutedAction, ExecutorFailure> {
+    let owner_repo = &canonical_repo(owner_repo, pat).await;
     // `gh issue edit --add-label` errors on a label the repo does not have.
     ensure_labels_exist(owner_repo, labels, pat).await?;
 
@@ -2036,6 +2060,13 @@ mod tests {
             rows.iter()
                 .all(|r| r.status == agent_action::STATUS_PENDING)
         );
+    }
+
+    #[test]
+    fn canonical_repo_follows_a_transfer_and_ignores_garbage() {
+        assert_eq!(canonical_or("old/fluke", b"new/fluke\n"), "new/fluke");
+        assert_eq!(canonical_or("old/fluke", b""), "old/fluke");
+        assert_eq!(canonical_or("old/fluke", b"null"), "old/fluke");
     }
 
     #[test]

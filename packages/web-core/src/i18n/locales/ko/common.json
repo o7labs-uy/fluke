@@ -781,6 +781,31 @@
     "agentRunning": "에이전트가 아직 턴을 마무리하는 중입니다. 잠시 후 다시 시도하세요."
   },
   "issues": {
+    "analyst": {
+      "title": "분석가에게 요청",
+      "description": "분석가가 {{repo}} 요청을 마일스톤 안의 이슈로 나눕니다. 실행은 Issues에서 합니다.",
+      "placeholder": "무엇이 필요한가요? 간단한 아이디어나 전체 기능 모두 가능합니다.",
+      "addImage": "이미지 추가",
+      "removeImage": "{{name}} 제거",
+      "uploadFailed": "이미지를 업로드하지 못했습니다. 다시 시도하세요.",
+      "noAnalyst": "활성 분석가가 없습니다. 프로필에서 만들거나 활성화하세요.",
+      "send": "보내기",
+      "sent": "분석가에게 요청을 보냈습니다",
+      "requests": "분석가 요청",
+      "view": "대화 보기",
+      "hide": "숨기기",
+      "answer": "답변하기",
+      "retry": "다시 시도",
+      "stop": "중지",
+      "remove": "제거",
+      "status": {
+        "queued": "대기 중",
+        "in_progress": "이슈 생성 중",
+        "waiting_user": "답변 대기 중",
+        "done": "완료",
+        "failed": "실패"
+      }
+    },
     "title": "Issues",
     "refresh": "새로 고침",
     "refreshing": "새로 고치는 중...",
