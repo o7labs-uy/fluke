@@ -493,6 +493,10 @@ export const useConversationHistory = ({
 
     if (processesToReload.length === 0) return;
 
+    // The run ended: show it now, whatever its log brings (a run that died
+    // without output has none, and would keep "thinking" forever).
+    emitEntries(displayedExecutionProcesses.current, 'running', false);
+
     (async () => {
       let anyUpdated = false;
 

@@ -133,6 +133,13 @@ impl EventService {
                     if let Ok(table) = HookTables::from_str(hook.table) {
                         let rowid = hook.rowid;
                         runtime_handle.spawn(async move {
+                            // The hook fires before the commit: read too soon
+                            // and the UI gets the row as it was, for good if
+                            // nothing touches it again (a finished run shown
+                            // as running).
+                            // ponytail: fixed wait; a transaction longer than
+                            // this still races.
+                            tokio::time::sleep(COMMIT_GRACE).await;
                             let record_type: RecordTypes = match (table, hook.operation.clone()) {
                                 (HookTables::Workspaces, SqliteOperation::Delete)
                                 | (HookTables::ExecutionProcesses, SqliteOperation::Delete)
@@ -340,6 +347,9 @@ impl EventService {
 // Domain events in real time (J6.1)
 // ---------------------------------------------------------------------------
 
+/// How long after the update hook a row is taken as committed.
+const COMMIT_GRACE: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// New rows of `fluke_events`, as their id, the moment SQLite writes them.
 /// The SQLite update hook fires before the commit, so this only says "there
 /// is something new": consumers read the committed rows from their cursor
@@ -385,6 +395,88 @@ mod tests {
         }
         let seen = seen.lock().unwrap().clone();
         assert!(seen.contains(&"a".to_string()), "{seen:?}");
-        assert!(seen.contains(&"b".to_string()), "trigger insert not seen: {seen:?}");
+        assert!(
+            seen.contains(&"b".to_string()),
+            "trigger insert not seen: {seen:?}"
+        );
+    }
+
+    /// A finished run must reach the screens as finished: the hook fires
+    /// before the commit, and reading right then sent the row still `running`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn finished_process_is_pushed_as_finished() {
+        use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+
+        let dir = tempfile::tempdir().unwrap();
+        let options = SqliteConnectOptions::new()
+            .filename(dir.path().join("t.sqlite"))
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(false);
+        let reader = sqlx::SqlitePool::connect_with(options.clone())
+            .await
+            .unwrap();
+        sqlx::migrate!("../db/migrations")
+            .run(&reader)
+            .await
+            .unwrap();
+
+        let store = std::sync::Arc::new(utils::msg_store::MsgStore::new());
+        let hook = std::sync::Arc::new(super::EventService::create_hook(
+            store.clone(),
+            Default::default(),
+            db::DBService {
+                pool: reader.clone(),
+            },
+        ));
+        let writer = SqlitePoolOptions::new()
+            .max_connections(1)
+            .after_connect(move |conn, _| {
+                let hook = hook.clone();
+                Box::pin(async move { hook(conn).await })
+            })
+            .connect_with(options)
+            .await
+            .unwrap();
+
+        let action = r#"{"typ":{"type":"CodingAgentInitialRequest","prompt":"x","executor_config":{"executor":"CLAUDE_CODE"},"working_dir":null},"next_action":null}"#;
+        let ids: Vec<uuid::Uuid> = (0..30).map(|_| uuid::Uuid::new_v4()).collect();
+        for id in &ids {
+            sqlx::query(
+                "INSERT INTO execution_processes (id, session_id, executor_action, status, run_reason)
+                 VALUES (?1, ?1, ?2, 'running', 'codingagent')",
+            )
+            .bind(id)
+            .bind(action)
+            .execute(&writer)
+            .await
+            .unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        for id in &ids {
+            db::models::execution_process::ExecutionProcess::update_completion(
+                &writer,
+                *id,
+                db::models::execution_process::ExecutionProcessStatus::Failed,
+                Some(1),
+            )
+            .await
+            .unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        let mut last = std::collections::HashMap::new();
+        for msg in store.get_history() {
+            if let utils::log_msg::LogMsg::JsonPatch(patch) = msg {
+                for op in serde_json::to_value(patch).unwrap().as_array().unwrap() {
+                    if let Some(status) = op["value"]["status"].as_str() {
+                        last.insert(op["path"].to_string(), status.to_string());
+                    }
+                }
+            }
+        }
+        assert_eq!(last.len(), ids.len());
+        let stale = last.values().filter(|s| *s != "failed").count();
+        assert_eq!(stale, 0, "{stale} of {} pushed as still running", ids.len());
     }
 }

@@ -1,7 +1,7 @@
 // SDK submodules
 pub mod client;
-pub mod persistent;
 pub mod models;
+pub mod persistent;
 pub mod protocol;
 pub mod slash_commands;
 pub mod types;
@@ -67,7 +67,11 @@ pub fn base_command(claude_code_router: bool) -> &'static str {
         "npx -y @musistudio/claude-code-router@1.0.66 code"
     } else {
         static CMD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        super::utils::installed_or_pinned(&CMD, "claude", "npx -y @anthropic-ai/claude-code@2.1.280")
+        super::utils::installed_or_pinned(
+            &CMD,
+            "claude",
+            "npx -y @anthropic-ai/claude-code@2.1.280",
+        )
     }
 }
 
@@ -388,6 +392,27 @@ pub fn claude_config_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".claude"))
 }
 
+/// Whether Claude no longer has this conversation on disk: it deletes
+/// transcripts after 30 days, and `--resume` then dies without a word to the
+/// user, on every retry. Any doubt (no projects folder, unreadable) counts as
+/// still there, so a readable conversation is never dropped.
+pub fn conversation_is_gone(session_id: &str) -> bool {
+    claude_config_dir().is_some_and(|dir| transcript_missing(&dir.join("projects"), session_id))
+}
+
+fn transcript_missing(projects: &Path, session_id: &str) -> bool {
+    let file = format!("{session_id}.jsonl");
+    let Ok(dirs) = std::fs::read_dir(projects) else {
+        return false;
+    };
+    !dirs.flatten().any(|dir| dir.path().join(&file).exists())
+}
+
+/// Opens the prompt of a turn that could not resume its conversation.
+const CONVERSATION_GONE_NOTE: &str = "[The earlier conversation of this session is no longer \
+available, so this is a new one. Do not assume you remember it: check the current state of the \
+work before acting.]";
+
 /// Where Settings → Connect Claude keeps the subscription token. `claude
 /// setup-token` prints the token instead of writing `.credentials.json`, so
 /// fluke captures it from the CLI output and stores it here (owner-only).
@@ -492,6 +517,18 @@ impl StandardCodingAgentExecutor for ClaudeCode {
         reset_to_message_id: Option<&str>,
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
+        // A profile with its own CLAUDE_CONFIG_DIR keeps them elsewhere.
+        let own_config_dir = self
+            .cmd
+            .env
+            .as_ref()
+            .is_some_and(|env| env.contains_key("CLAUDE_CONFIG_DIR"));
+        if !own_config_dir && conversation_is_gone(session_id) {
+            tracing::warn!("Claude conversation {session_id} is gone; starting a new one");
+            let prompt = format!("{CONVERSATION_GONE_NOTE}\n\n{prompt}");
+            return self.spawn(current_dir, &prompt, env).await;
+        }
+
         let command_builder = self.build_command_builder(env).await?;
 
         let mut args = vec!["--resume".to_string(), session_id.to_string()];
@@ -874,7 +911,11 @@ impl ClaudeCode {
                     persistent::evict(session_id).await;
                     return Err(e);
                 }
-                if let Err(e) = host.peer().set_permission_mode(self.permission_mode()).await {
+                if let Err(e) = host
+                    .peer()
+                    .set_permission_mode(self.permission_mode())
+                    .await
+                {
                     tracing::warn!("Failed to set permission mode on Fluke's live CLI: {e}");
                 }
                 host
@@ -889,8 +930,13 @@ impl ClaudeCode {
             self.approvals_service.clone(),
             cancel.clone(),
         );
-        host.run_turn(client, exit_tx, cancel.clone(), self.turn_prompt(prompt, env))
-            .await;
+        host.run_turn(
+            client,
+            exit_tx,
+            cancel.clone(),
+            self.turn_prompt(prompt, env),
+        )
+        .await;
         spawned.exit_signal = Some(exit_rx);
         spawned.cancel = Some(cancel);
         Ok(spawned)
@@ -2083,6 +2129,7 @@ impl ClaudeLogProcessor {
                 model_usage,
                 subtype,
                 result,
+                errors,
                 total_cost_usd,
                 usage,
                 ..
@@ -2123,6 +2170,25 @@ impl ClaudeLogProcessor {
                         metadata: Some(
                             serde_json::to_value(claude_json).unwrap_or(serde_json::Value::Null),
                         ),
+                    };
+                    let idx = entry_index_provider.next();
+                    patches.push(ConversationPatch::add_normalized_entry(idx, entry));
+                } else if is_error.unwrap_or(false)
+                    // The CLI's own diagnostics, e.g. when the user stops a turn.
+                    && let shown = errors
+                        .iter()
+                        .filter(|e| !e.starts_with("[ede_diagnostic]"))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                    && !shown.is_empty()
+                {
+                    let entry = NormalizedEntry {
+                        timestamp: None,
+                        entry_type: NormalizedEntryType::ErrorMessage {
+                            error_type: NormalizedEntryError::Other,
+                        },
+                        content: shown.join("\n"),
+                        metadata: None,
                     };
                     let idx = entry_index_provider.next();
                     patches.push(ConversationPatch::add_normalized_entry(idx, entry));
@@ -2655,6 +2721,9 @@ pub enum ClaudeJson {
         result: Option<serde_json::Value>,
         #[serde(default)]
         error: Option<String>,
+        /// Why the run failed, when it did not end with a message.
+        #[serde(default)]
+        errors: Vec<String>,
         #[serde(default, alias = "numTurns")]
         num_turns: Option<u32>,
         #[serde(default, alias = "sessionId")]
@@ -3185,6 +3254,38 @@ mod tests {
             NormalizedEntryType::AssistantMessage
         ));
         assert_eq!(entries[0].content, "Final result");
+    }
+
+    #[test]
+    fn test_failed_result_shows_its_errors() {
+        // Lo que manda el CLI cuando la conversación a retomar ya no existe.
+        let result_json = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"total_cost_usd":0,"errors":["No conversation found with session ID: abc"],"startup_failure_reason":"resume_target_not_found"}"#;
+        let parsed: ClaudeJson = serde_json::from_str(result_json).unwrap();
+
+        let entries = normalize(&parsed, "");
+        assert!(entries.iter().any(|e| matches!(
+            e.entry_type,
+            NormalizedEntryType::ErrorMessage { .. }
+        ) && e.content
+            == "No conversation found with session ID: abc"));
+
+        // Al parar un turno el CLI manda solo un diagnóstico suyo.
+        let stopped = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["[ede_diagnostic] result_type=user"]}"#;
+        assert!(normalize(&serde_json::from_str(stopped).unwrap(), "").is_empty());
+    }
+
+    #[test]
+    fn test_transcript_missing() {
+        let projects = std::env::temp_dir().join(format!("fluke-{}", uuid::Uuid::new_v4()));
+        // Sin nada que leer no se da por perdida.
+        assert!(!transcript_missing(&projects, "s1"));
+
+        let dir = projects.join("C--repo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("s1.jsonl"), "{}").unwrap();
+        assert!(!transcript_missing(&projects, "s1"));
+        assert!(transcript_missing(&projects, "s2"));
+        std::fs::remove_dir_all(&projects).unwrap();
     }
 
     #[test]

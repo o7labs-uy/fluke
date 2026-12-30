@@ -141,6 +141,8 @@ pub async fn stop_workspace_execution(
     State(deployment): State<DeploymentImpl>,
 ) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
     deployment.container().try_stop(&workspace, false).await;
+    // If there was nothing to stop, the screen that asked is out of date.
+    ExecutionProcess::resend_latest(&deployment.db().pool, workspace.id).await?;
 
     deployment
         .track_if_analytics_allowed(

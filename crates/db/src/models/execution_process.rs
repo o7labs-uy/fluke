@@ -859,6 +859,22 @@ impl ExecutionProcess {
         Ok(count > 0)
     }
 
+    /// Rewrites the workspace's latest processes as they are, so the update
+    /// hook sends their real state again to every open screen.
+    pub async fn resend_latest(pool: &SqlitePool, workspace_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE execution_processes SET updated_at = updated_at
+              WHERE id IN (SELECT ep.id FROM execution_processes ep
+                             JOIN sessions s ON s.id = ep.session_id
+                            WHERE s.workspace_id = ?1
+                            ORDER BY ep.created_at DESC LIMIT 5)",
+        )
+        .bind(workspace_id)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
     /// Persist per-process LLM usage (tokens + USD + model). Kept outside
     /// the `ExecutionProcess` struct on purpose — runtime-checked so the
     /// committed sqlx offline cache doesn't need regeneration when a column
