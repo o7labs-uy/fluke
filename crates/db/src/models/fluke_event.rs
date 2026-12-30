@@ -53,6 +53,17 @@ impl FlukeEvent {
         .await
     }
 
+    /// Si es de un pedido directo al Analista (`source = 'desk'`): lo maneja el
+    /// user a mano, así que no despierta a Fluke.
+    pub async fn is_desk(&self, pool: &SqlitePool) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM worker_tasks WHERE id = ? AND source = 'desk')",
+        )
+        .bind(self.subject_id)
+        .fetch_one(pool)
+        .await
+    }
+
     /// Los `limit` más recientes, del más viejo al más nuevo.
     pub async fn latest(pool: &SqlitePool, limit: i64) -> Result<Vec<Self>, sqlx::Error> {
         let mut rows = sqlx::query_as::<_, Self>(

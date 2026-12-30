@@ -1058,6 +1058,31 @@
     "agentRunning": "El agente todavía está terminando su turno. Intenta de nuevo en un momento."
   },
   "issues": {
+    "analyst": {
+      "title": "Pedir al analista",
+      "description": "El analista convierte tu pedido para {{repo}} en issues dentro de un milestone. Después los ejecutás desde Issues.",
+      "placeholder": "¿Qué necesitás? Puede ser una idea suelta o una feature completa.",
+      "addImage": "Agregar imagen",
+      "removeImage": "Quitar {{name}}",
+      "uploadFailed": "No se pudo subir una imagen. Probá de nuevo.",
+      "noAnalyst": "No hay un analista activo. Creá o activá uno en Perfiles.",
+      "send": "Enviar",
+      "sent": "Pedido enviado al analista",
+      "requests": "Pedidos al analista",
+      "view": "Ver conversación",
+      "hide": "Ocultar",
+      "answer": "Responder",
+      "retry": "Reintentar",
+      "stop": "Detener",
+      "remove": "Quitar",
+      "status": {
+        "queued": "En cola",
+        "in_progress": "Creando issues",
+        "waiting_user": "Espera tu respuesta",
+        "done": "Listo",
+        "failed": "Falló"
+      }
+    },
     "title": "Issues",
     "refresh": "Actualizar",
     "refreshing": "Actualizando...",

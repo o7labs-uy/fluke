@@ -437,6 +437,7 @@ impl RepoIssuesService {
             .await?
             .ok_or(RepoIssuesError::RepoNotFound)?;
         let nwo = get_github_nwo(git, &repo.path)?;
+        let nwo = super::agent_actions_drain::canonical_repo(&nwo, None).await;
         let state = if open { "state=open" } else { "state=closed" };
         let out = gh_api(
             &repo.path,

@@ -781,6 +781,31 @@
     "agentRunning": "エージェントはまだターンを終了中です。少し待ってから再試行してください。"
   },
   "issues": {
+    "analyst": {
+      "title": "アナリストに依頼",
+      "description": "アナリストが {{repo}} への依頼をマイルストーン内の Issue に分割します。実行は Issues から行います。",
+      "placeholder": "何が必要ですか？ちょっとしたアイデアでも機能全体でもかまいません。",
+      "addImage": "画像を追加",
+      "removeImage": "{{name}} を削除",
+      "uploadFailed": "画像をアップロードできませんでした。もう一度お試しください。",
+      "noAnalyst": "有効なアナリストがいません。プロファイルで作成または有効化してください。",
+      "send": "送信",
+      "sent": "アナリストに依頼を送信しました",
+      "requests": "アナリストへの依頼",
+      "view": "会話を見る",
+      "hide": "隠す",
+      "answer": "回答する",
+      "retry": "再試行",
+      "stop": "停止",
+      "remove": "削除",
+      "status": {
+        "queued": "待機中",
+        "in_progress": "Issue を作成中",
+        "waiting_user": "回答待ち",
+        "done": "完了",
+        "failed": "失敗"
+      }
+    },
     "title": "Issues",
     "refresh": "更新",
     "refreshing": "更新中...",

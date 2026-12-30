@@ -41,6 +41,8 @@ import {
 } from '@/features/issues/model/issuesView';
 import { useIssueBlockers } from '@/features/issues/model/useIssueBlockers';
 import { useIssueTabIntent } from '@/features/issues/model/useIssueTabIntent';
+import { AnalystRequestDialog } from './AnalystRequestDialog';
+import { AnalystRequests } from './AnalystRequests';
 import { IssuesEmptyState } from './IssuesEmptyState';
 import { IssuesToolbar } from './IssuesToolbar';
 import { IssuesSidebar } from './IssuesSidebar';
@@ -632,6 +634,15 @@ export function IssuesPage() {
     [closeIssueMutation, selectedIssueNumber, handleCloseDrawer]
   );
 
+  const handleAskAnalyst = async () => {
+    if (!selectedRepoId) return;
+    const result = await AnalystRequestDialog.show({
+      repoId: selectedRepoId,
+      repoName: selectedRepo?.display_name ?? '',
+    });
+    if (result === 'sent') setToast(t('issues.analyst.sent'));
+  };
+
   return (
     <div className="flex h-full w-full flex-col bg-primary">
       {/* MD3 top bar — 64px, surface-bright, border bottom */}
@@ -690,6 +701,14 @@ export function IssuesPage() {
       )}
 
       <div className="flex-1 min-h-0 overflow-auto">
+        {selectedRepoId && (
+          <AnalystRequests
+            key={selectedRepoId}
+            repoId={selectedRepoId}
+            tasks={allTasks}
+            onAsk={() => void handleAskAnalyst()}
+          />
+        )}
         {isLoadingRepos ? (
           <div className="flex h-full items-center justify-center gap-2 text-md-on-surface-variant">
             <MaterialIcon

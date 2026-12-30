@@ -364,13 +364,21 @@ pub async fn call_tool(
         }
         "ask_user" | "ask_fluke" => {
             let mut q = parse_question(args)?;
-            if name == "ask_fluke" {
-                q.to = Some("fluke".into());
-            }
             let task = WorkerTask::find_by_workspace(pool, workspace_id)
                 .await
                 .map_err(db_err)?
                 .ok_or("ask_user only works inside a fluke task: ask in your reply instead")?;
+            if name == "ask_fluke" {
+                // Un pedido directo al Analista no pasa por Fluke: responde el
+                // user, y sólo ask_user le muestra la pregunta en el chat.
+                if task.source == worker_task::SOURCE_DESK {
+                    return Err(
+                        "the user made this request directly, without Fluke: ask them with ask_user"
+                            .into(),
+                    );
+                }
+                q.to = Some("fluke".into());
+            }
             // Un reviewer que pregunta deja su ronda parada: tiene que emitir
             // veredicto (y pedir cambios si algo no se puede decidir).
             if Worker::find_by_id(pool, task.worker_id)
@@ -1601,7 +1609,10 @@ mod tests {
         });
         let out = call_tool(&pool, &store, ws, "ask_fluke", &q).await.unwrap();
         assert!(out.contains("sent to Fluke"), "{out}");
-        let task = WorkerTask::find_by_id(&pool, task_id).await.unwrap().unwrap();
+        let task = WorkerTask::find_by_id(&pool, task_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(task.status, worker_task::STATUS_WAITING_USER);
         let pending = super::pending_question(&pool, ws).await.unwrap().unwrap();
         assert_eq!(pending["to"], "fluke");
@@ -1610,6 +1621,21 @@ mod tests {
         call_tool(&pool, &store, ws, "ask_user", &q).await.unwrap();
         let pending = super::pending_question(&pool, ws).await.unwrap().unwrap();
         assert!(pending.get("to").is_none());
+
+        // En un pedido directo al Analista no hay Fluke a quien preguntar.
+        sqlx::query("UPDATE worker_tasks SET source = 'desk', status = 'in_progress'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let err = call_tool(&pool, &store, ws, "ask_fluke", &q)
+            .await
+            .unwrap_err();
+        assert!(err.contains("ask_user"), "{err}");
+        let task = WorkerTask::find_by_id(&pool, task_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(task.status, worker_task::STATUS_IN_PROGRESS);
     }
 
     /// ask_user: la tarea pasa a waiting_user con la pregunta, una segunda

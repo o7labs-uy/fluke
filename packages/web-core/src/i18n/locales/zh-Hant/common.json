@@ -781,6 +781,31 @@
     "agentRunning": "代理仍在結束目前回合，請稍後再試。"
   },
   "issues": {
+    "analyst": {
+      "title": "向分析師提需求",
+      "description": "分析師會把你對 {{repo}} 的需求拆成里程碑中的 Issue，之後你在 Issues 中執行。",
+      "placeholder": "你需要什麼？可以是一個想法，也可以是完整功能。",
+      "addImage": "新增圖片",
+      "removeImage": "移除 {{name}}",
+      "uploadFailed": "圖片上傳失敗，請重試。",
+      "noAnalyst": "沒有可用的分析師。請在設定檔中建立或啟用。",
+      "send": "傳送",
+      "sent": "需求已傳送給分析師",
+      "requests": "給分析師的需求",
+      "view": "查看對話",
+      "hide": "隱藏",
+      "answer": "回答",
+      "retry": "重試",
+      "stop": "停止",
+      "remove": "移除",
+      "status": {
+        "queued": "排隊中",
+        "in_progress": "正在建立 Issue",
+        "waiting_user": "等待你的回答",
+        "done": "完成",
+        "failed": "失敗"
+      }
+    },
     "title": "Issues",
     "refresh": "重新整理",
     "refreshing": "正在重新整理...",

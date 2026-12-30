@@ -114,11 +114,16 @@ pub const PR_GATE_KINDS_SQL: &str =
 pub const SOURCE_KANBAN: &str = "kanban";
 /// Analyst breakdown started by a Fluke mission (fluke v2, #701).
 pub const SOURCE_MISSION: &str = "mission";
+/// Request the user made straight to the Analyst, without Fluke.
+pub const SOURCE_DESK: &str = "desk";
 /// Dispatched by a milestone run (fluke v2, #666).
 pub const SOURCE_MILESTONE: &str = "milestone";
 
 pub fn is_valid_source(value: &str) -> bool {
-    matches!(value, SOURCE_KANBAN | SOURCE_MISSION | SOURCE_MILESTONE)
+    matches!(
+        value,
+        SOURCE_KANBAN | SOURCE_MISSION | SOURCE_DESK | SOURCE_MILESTONE
+    )
 }
 
 /// Encode territory globs for storage: `None` for an empty vector (issue

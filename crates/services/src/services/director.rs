@@ -737,6 +737,54 @@ fn closed_designs_section(closed: &[ClosedDesignIssue]) -> String {
     out
 }
 
+/// Cuándo suma cada fase opcional, si el user no lo decidió.
+const FLOW_CRITERIA: &str = "\
+arquitectura para un módulo o servicio nuevo, un cambio de capas o del modelo de datos; \
+devops para CI/CD, infraestructura, deploy o nube; seguridad si toca autenticación, \
+permisos, datos sensibles, entradas externas, secretos o dependencias; calidad si agrega o \
+reestructura módulos o abstracciones; documentación salvo que no haya nada documentable.";
+
+/// Prompt de un pedido directo del user al Analista, sin misión ni brief:
+/// lo que en una misión decide el brief acá lo decide el Analista, o lo
+/// pregunta. `flow` sale de
+/// [`qa_phases::flow_catalog`](crate::services::qa_phases::flow_catalog).
+pub fn desk_request_prompt(request: &str, flow: &str) -> String {
+    let flow = if flow.trim().is_empty() {
+        "(ninguno)"
+    } else {
+        flow
+    };
+    format!(
+        "Pedido directo del user:\n\n{request}\n\n---\n\
+         Partí el pedido en issues chicos y asignables, sin agregarle alcance. Antes revisá los \
+         issues abiertos: no dupliques los existentes. En el cuerpo de cada issue agregá una \
+         sección \"## Brief\" con la parte del pedido de la que sale.\n\n\
+         Si falta una decisión de producto o de alcance que cambia qué issues crear, preguntale \
+         al user con `mcp__fluke_plan__ask_user` antes de crearlos. No uses `ask_fluke`: este \
+         pedido no pasó por Fluke.\n\n\
+         Milestone: el user ejecuta los issues por milestone, así que todos tienen que quedar en \
+         uno. Si el pedido nombra un milestone o continúa uno abierto, usá el número de ese; si \
+         no, creá uno nuevo con `create_milestone` y un título corto.\n\n\
+         Plan de fases: al final del cuerpo de cada issue que salga de un bug o una feature \
+         agregá en una línea sola el bloque <!-- fluke:plan {{...}} --> con estos campos (JSON \
+         válido):\n\
+         - \"template\": \"tdd\" solo si el user pidió escribir los tests primero; si no, \
+         \"no_tdd\".\n\
+         - \"architect\": true si lleva arquitectura.\n\
+         - \"pre\", \"reviews\": listas de slugs de perfiles; omitilas si están vacías.\n\
+         - \"implementer\": un slug; omitilo si es \"developer\".\n\
+         - \"docs\": false si no hay nada documentable; si no, omitilo.\n\
+         Perfiles del flujo y sus slugs (usá solo estos):\n{flow}\n\
+         Lo que el pedido no diga decidilo vos: {FLOW_CRITERIA}\n\
+         Ejemplo: <!-- fluke:plan {{\"template\":\"no_tdd\",\"reviews\":[\"security\"]}} -->.\n\n\
+         Issues de diseño: si el pedido necesita un diseño antes del código, ese issue lleva la \
+         label `{design}` (además de `feature:` y `wave:`) y no lleva el bloque; así se despacha \
+         al Designer. Ningún otro issue la lleva.",
+        request = request.trim(),
+        design = crate::services::milestone_runs::DESIGN_LABEL,
+    )
+}
+
 /// Prompt de la request que recibe el Analista al aprobar el brief.
 /// `closed_designs` sale de [`closed_design_issues`]; `flow`, de
 /// [`qa_phases::flow_catalog`](crate::services::qa_phases::flow_catalog).
@@ -785,11 +833,7 @@ pub fn analyst_request_prompt(
          Perfiles del flujo y sus slugs (usá solo estos):\n{flow}\n\
          Esos campos son la decisión del user: respetalos en todos los issues que salen del \
          ítem. Si un ítem no los tiene (brief anterior a estos campos), decidí vos: \
-         arquitectura para un módulo o servicio nuevo, un cambio de capas o del modelo de \
-         datos; devops para CI/CD, infraestructura, deploy o nube; seguridad si toca \
-         autenticación, permisos, datos sensibles, entradas externas, secretos o \
-         dependencias; calidad si agrega o reestructura módulos o abstracciones; documentación \
-         salvo que no haya nada documentable.\n\
+         {FLOW_CRITERIA}\n\
          Ejemplo: <!-- fluke:plan {{\"template\":\"tdd\",\"reviews\":[\"security\"]}} -->. \
          Los issues de ítems de diseño no llevan el bloque.\n\n\
          Issues de diseño: todo issue que salga de un ítem de diseño lleva la label \
@@ -2641,6 +2685,17 @@ pub async fn call_tool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_desk_request_carries_the_flow_rules_without_a_brief() {
+        let p = desk_request_prompt("  Exportar a CSV  ", "- Security (slug \"security\")");
+        assert!(p.contains("Pedido directo del user:\n\nExportar a CSV\n\n---"));
+        assert!(p.contains("create_milestone"));
+        assert!(p.contains("- Security (slug \"security\")"));
+        assert!(p.contains("<!-- fluke:plan {\"template\":\"no_tdd\""));
+        assert!(p.contains("`kind:design`"));
+        assert!(desk_request_prompt("x", " ").contains("(ninguno)"));
+    }
 
     #[tokio::test]
     async fn status_snapshot_reports_running_waiting_and_prs() {

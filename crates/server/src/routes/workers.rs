@@ -1253,6 +1253,13 @@ pub async fn create_worker_task(
         Some(s) => return Err(ApiError::BadRequest(format!("Invalid source: {s}"))),
     };
 
+    let is_desk = source == worker_task::SOURCE_DESK;
+    if is_desk && worker.role != ROLE_ANALYST {
+        return Err(ApiError::BadRequest(
+            "Direct requests can only target the Analyst".into(),
+        ));
+    }
+
     // Resolve attachment IDs to absolute filesystem paths BEFORE creating the
     // task, so a missing UUID aborts the request without side effects (422).
     let attachment_ids = payload.attachment_ids.unwrap_or_default();
@@ -1273,7 +1280,12 @@ pub async fn create_worker_task(
 
     // Append skill instructions and image references to the prompt so the
     // agent receives them.
-    let mut final_prompt = prompt.to_string();
+    let mut final_prompt = if is_desk {
+        let flow = services::services::qa_phases::flow_catalog(pool).await?;
+        services::services::director::desk_request_prompt(prompt, &flow)
+    } else {
+        prompt.to_string()
+    };
     if !attachment_paths.is_empty() {
         final_prompt.push_str("\n\nImágenes de referencia:");
         for path in &attachment_paths {
