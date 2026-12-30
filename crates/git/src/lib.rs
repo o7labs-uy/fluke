@@ -918,6 +918,19 @@ impl GitService {
             )));
         }
 
+        // The task may start from remote commits the local base does not have yet:
+        // squashing would record them as the task's own changes.
+        let fork = self.get_base_commit(base_worktree_path, task_branch_name, base_branch_name)?;
+        let base_tip = Self::find_branch(&base_repo, base_branch_name)?
+            .get()
+            .peel_to_commit()?
+            .id();
+        if fork.as_oid() != base_tip {
+            return Err(GitServiceError::BranchesDiverged(format!(
+                "Cannot merge: local branch '{base_branch_name}' is behind its remote. Update it (git pull) and try again.",
+            )));
+        }
+
         // Check where base branch is checked out (if anywhere)
         match self.find_checkout_path_for_branch(base_worktree_path, base_branch_name)? {
             Some(base_checkout_path) => {
@@ -1029,6 +1042,10 @@ impl GitService {
         )
     }
 
+    /// Commit the branch forked from. The local base may lag behind its remote
+    /// (it is not moved while checked out), so the remote-tracking ref counts
+    /// too: the closest of both merge bases wins. Otherwise upstream commits
+    /// would show up as changes of the branch.
     pub fn get_base_commit(
         &self,
         repo_path: &Path,
@@ -1038,14 +1055,27 @@ impl GitService {
         let repo = Repository::open(repo_path)?;
         let branch = Self::find_branch(&repo, branch_name)?;
         let base_branch = Self::find_branch(&repo, base_branch_name)?;
+        let branch_oid = branch.get().peel_to_commit()?.id();
         // Find the common ancestor (merge base)
         let oid = repo
-            .merge_base(
-                branch.get().peel_to_commit()?.id(),
-                base_branch.get().peel_to_commit()?.id(),
-            )
+            .merge_base(branch_oid, base_branch.get().peel_to_commit()?.id())
             .map_err(GitServiceError::from)?;
-        Ok(Commit::new(oid))
+
+        let remote_oid = self
+            .get_default_remote(repo_path)
+            .ok()
+            .and_then(|remote| {
+                repo.find_branch(
+                    &format!("{}/{base_branch_name}", remote.name),
+                    BranchType::Remote,
+                )
+                .ok()?
+                .get()
+                .target()
+            })
+            .and_then(|tip| repo.merge_base(branch_oid, tip).ok())
+            .filter(|remote_base| repo.graph_descendant_of(*remote_base, oid).unwrap_or(false));
+        Ok(Commit::new(remote_oid.unwrap_or(oid)))
     }
 
     /// Ahead/behind after refreshing the remote-tracking refs from the network.
@@ -2043,9 +2073,7 @@ impl GitService {
             remote
                 .url()
                 .ok_or_else(|| {
-                    GitServiceError::InvalidRepository(format!(
-                        "Remote '{remote_name}' has no URL"
-                    ))
+                    GitServiceError::InvalidRepository(format!("Remote '{remote_name}' has no URL"))
                 })?
                 .to_string()
         };
@@ -2215,6 +2243,10 @@ impl GitService {
     /// Outcomes:
     /// - Fetch succeeds + local can be fast-forwarded → advances local branch,
     ///   returns `branch_name` (now up to date).
+    /// - Local branch is checked out somewhere (the user's own folder, another
+    ///   worktree) → left alone, returns `<remote>/<branch_name>`: moving the
+    ///   ref under a checkout leaves its index and files behind, and git shows
+    ///   the new commits as staged reverts.
     /// - Fetch succeeds + local has diverged → warns, returns
     ///   `<remote>/<branch_name>` so the workspace starts from the authoritative
     ///   remote tip instead of the stale local ref.
@@ -2301,6 +2333,19 @@ impl GitService {
 
         if local_oid == remote_oid {
             return branch_name.to_string();
+        }
+
+        // When the worktrees cannot be listed, assume it is checked out.
+        if !matches!(
+            self.find_checkout_path_for_branch(repo_path, branch_name),
+            Ok(None)
+        ) {
+            tracing::info!(
+                "fetch target '{}': checked out, not moving it; using '{}' as workspace base.",
+                branch_name,
+                remote_ref
+            );
+            return remote_ref;
         }
 
         // Fast-forward is possible when remote_oid is a descendant of local_oid.
