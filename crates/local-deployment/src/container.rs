@@ -2016,10 +2016,15 @@ impl ContainerService for LocalContainerService {
                         }
                         _ => None,
                     };
-                    let fresh = matches!(
-                        executor_action.typ(),
-                        ExecutorActionType::CodingAgentInitialRequest(_)
-                    );
+                    // A conversation Claude already deleted also starts over.
+                    let fresh = match executor_action.typ() {
+                        ExecutorActionType::CodingAgentInitialRequest(_) => true,
+                        ExecutorActionType::CodingAgentFollowUpRequest(r) => {
+                            base_executor == Some(BaseCodingAgent::ClaudeCode)
+                                && executors::executors::claude::conversation_is_gone(&r.session_id)
+                        }
+                        _ => false,
+                    };
                     env.insert(
                         utils::plan_mcp::DIRECTOR_CONTEXT_ENV,
                         services::services::director::turn_context(
