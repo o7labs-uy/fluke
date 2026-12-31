@@ -28,6 +28,7 @@ fluke started as a fork of [Vibe Kanban](https://github.com/BloopAI/vibe-kanban)
 - **Review loop**: an automatic reviewer runs rounds on every PR (approve / request changes), re-reviews when new commits land, and backs off on infrastructure failures instead of burning rounds. CI stays the source of truth.
 - **Merge from the app**: merge an approved PR with one confirmation. The button is disabled, with the reason, when there are conflicts or red CI.
 - **Fluke, the director**: a persistent conversation (`Ctrl K`) that knows every mission in flight, reports progress and takes orders in plain language.
+- **Voice dictation**: talk to Fluke instead of typing, in 25 languages. Speech is transcribed on your computer with NVIDIA Parakeet (Windows and macOS); the first use downloads the model (660 MB) and the audio never leaves the machine.
 - **Workspaces**: diffs, agent logs, embedded editor and terminal on top of worktrees that clean themselves up when archived.
 - **Dashboard**: live agents, issues resolved, spend and estimated hours saved per project.
 - **Many agents**: Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor, Amp, OpenCode, Qwen Code, Droid and ACP-compatible agents.

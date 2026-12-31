@@ -130,6 +130,8 @@ import {
   UnstickRequest,
   IssuePlanResponse,
   GithubMilestone,
+  DictationStatus,
+  DictationTranscript,
 } from 'shared/types';
 import type { Project as RemoteProject } from 'shared/remote-types';
 import type { RepoIssue } from '@/features/issues/types';
@@ -3147,4 +3149,23 @@ export const issuePhasesApi = {
     );
     await handleApiResponse<void>(response);
   },
+};
+
+/** Voice dictation: Parakeet running on the user's machine. */
+export const dictationApi = {
+  status: async (): Promise<DictationStatus> =>
+    handleApiResponse<DictationStatus>(await makeRequest('/api/dictation')),
+  download: async (): Promise<DictationStatus> =>
+    handleApiResponse<DictationStatus>(
+      await makeRequest('/api/dictation/download', { method: 'POST' })
+    ),
+  /** 16 kHz mono samples. */
+  transcribe: async (samples: Float32Array): Promise<DictationTranscript> =>
+    handleApiResponse<DictationTranscript>(
+      await makeLocalApiRequest('/api/dictation/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new Blob([samples as Float32Array<ArrayBuffer>]),
+      })
+    ),
 };

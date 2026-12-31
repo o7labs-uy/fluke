@@ -1957,6 +1957,26 @@
     "error": "操作を完了できませんでした: {{message}}"
   },
   "director": {
+    "dictation": {
+      "start": "音声入力",
+      "stop": "音声入力を終了",
+      "listening": "聞き取り中…",
+      "transcribing": "文字起こし中…",
+      "downloading": "音声モデルをダウンロード中: {{percent}}%",
+      "unsupported": "音声入力は Windows と macOS のアプリでのみ利用できます",
+      "downloadFailed": "音声モデルをダウンロードできませんでした。接続を確認して、もう一度お試しください。",
+      "download": {
+        "title": "音声モデルのダウンロード",
+        "message": "音声入力はこのコンピューター上で動作し、音声が外部に送信されることはありません。利用するには Parakeet モデル ({{size}} MB) を一度だけダウンロードする必要があります。",
+        "confirm": "ダウンロード"
+      },
+      "error": {
+        "permission": "fluke にマイクの使用許可がありません。システムのプライバシー設定で許可してください。",
+        "noMicrophone": "マイクを使用できませんでした。接続を確認してください。",
+        "noSpeech": "音声が聞き取れませんでした。もう一度お試しください。",
+        "failed": "音声を文字起こしできませんでした。もう一度試すか、メッセージを入力してください。"
+      }
+    },
     "appErrors": {
       "existing": "Fluke · 報告済みのエラー",
       "title": "Fluke がアプリのエラーを検出しました",

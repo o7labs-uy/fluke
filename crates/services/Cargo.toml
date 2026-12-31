@@ -65,6 +65,13 @@ p256 = { version = "0.13", features = ["pem", "pkcs8"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 web-push = { version = "0.10", default-features = false, features = ["hyper-client"] }
 
+# Voice dictation (Parakeet). ONNX Runtime is linked statically; its prebuilt
+# Linux library needs a newer glibc than the Docker image, hence desktop only.
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+transcribe-rs = { version = "0.3.12", default-features = false, features = ["onnx"] }
+# Only a pin: transcribe-rs does not build against later release candidates.
+ort = { version = "=2.0.0-rc.12", default-features = false }
+
 [dev-dependencies]
 tempfile = "3"
 rand = "0.8"

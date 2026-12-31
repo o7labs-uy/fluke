@@ -21,7 +21,8 @@
     "active": true,
     "targets": "all",
     "macOS": {
-      "bundleName": "fluke"
+      "bundleName": "fluke",
+      "entitlements": "./Entitlements.plist"
     },
     "windows": {},
     "icon": [

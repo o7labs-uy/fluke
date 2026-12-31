@@ -178,6 +178,8 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
   reviewComments?: ReviewCommentsProps;
   toolbarActions?: ToolbarActionsProps;
   modelSelector?: ReactNode;
+  /** Extra control next to the attach button. */
+  footerExtra?: ReactNode;
   error?: string | null;
   repoIds?: string[];
   agent?: TExecutor | null;
@@ -299,6 +301,7 @@ export function SessionChatBox<TExecutor extends string = string>({
   reviewComments,
   toolbarActions,
   modelSelector,
+  footerExtra,
   error,
   repoIds,
   agent,
@@ -1153,6 +1156,7 @@ export function SessionChatBox<TExecutor extends string = string>({
             className="hidden"
             onChange={handleFileInputChange}
           />
+          {footerExtra}
           {onPrCommentClick && (
             <ToolbarIconButton
               icon={GithubLogoIcon}
