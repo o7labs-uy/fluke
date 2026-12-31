@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearch, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
@@ -55,6 +55,19 @@ import type {
   IssueWorkerOption,
 } from './IssuesToolbar';
 import { IssueDetailDrawer } from './IssueDetailDrawer';
+import { useNavigationMemento } from '@/shared/hooks/useNavigationMemento';
+import { useIssueSelectionStore } from '@/shared/stores/useIssueSelectionStore';
+import { usePlanCollapseStore } from '@/features/issues/model/usePlanCollapseStore';
+import {
+  ISSUES_MEMENTO_KEY,
+  captureIssuesMemento,
+  parseIssuesMemento,
+  resolveIssuesRestore,
+  type IssuesMemento,
+} from '@/features/issues/lib/issuesMemento';
+
+// Tope de frames esperando que la lista termine de maquetarse al restaurar.
+const RESTORE_MAX_FRAMES = 30;
 
 // ---------------------------------------------------------------------------
 // URL params → filter state helpers
@@ -443,6 +456,71 @@ export function IssuesPage() {
     [issues, selectedIssueNumber]
   );
 
+  // #853: al volver con la flecha se reponen selección, bandas del Plan y
+  // scroll (lo que no vive en la URL). Solo en un pop; desde el rail no.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [pendingRestore, setPendingRestore] = useState<IssuesMemento | null>(
+    null
+  );
+  useNavigationMemento({
+    key: ISSUES_MEMENTO_KEY,
+    capture: () => {
+      const selection = useIssueSelectionStore.getState();
+      return captureIssuesMemento({
+        selectedIssueIds: selection.selectedIssueIds,
+        anchorIssueId: selection.anchorIssueId,
+        scrollTop: scrollRef.current?.scrollTop ?? null,
+        collapsedBands: usePlanCollapseStore.getState().collapsed,
+      });
+    },
+    restore: (raw) => setPendingRestore(parseIssuesMemento(raw)),
+  });
+  useEffect(() => {
+    if (!pendingRestore) return;
+    if (isError) {
+      setPendingRestore(null);
+      return;
+    }
+    if (isLoading || !selectedRepoId) return;
+    let frame = 0;
+    let raf = 0;
+    let applied = false;
+    const step = () => {
+      const el = scrollRef.current;
+      if (el) {
+        const plan = resolveIssuesRestore(pendingRestore, {
+          issueIds: issues.map((i) => i.id),
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+        });
+        if (!applied) {
+          applied = true;
+          useIssueSelectionStore.setState({
+            selectedIssueIds: plan.selectedIssueIds,
+            anchorIssueId: plan.anchorIssueId,
+            cursorIssueId: plan.anchorIssueId,
+          });
+          usePlanCollapseStore.setState({
+            collapsed: [...plan.collapsedBands],
+          });
+        }
+        el.scrollTop = plan.scrollTop;
+        // Si no se alcanzó el destino, el contenido puede seguir maquetándose.
+        if (Math.abs(el.scrollTop - pendingRestore.scrollTop) < 2) {
+          setPendingRestore(null);
+          return;
+        }
+      }
+      if (++frame >= RESTORE_MAX_FRAMES) {
+        setPendingRestore(null);
+        return;
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [pendingRestore, isLoading, isError, selectedRepoId, issues]);
+
   const selectedIssueLinkedTask = useMemo(
     () =>
       selectedIssue
@@ -700,7 +778,7 @@ export function IssuesPage() {
         />
       )}
 
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto">
         {selectedRepoId && (
           <AnalystRequests
             key={selectedRepoId}
