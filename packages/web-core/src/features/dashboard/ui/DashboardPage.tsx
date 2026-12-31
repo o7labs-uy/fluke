@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText, Loader2 } from 'lucide-react';
 import { Switch } from '@vibe/ui/components/Switch';
@@ -9,6 +10,12 @@ import { useAutoIngestStore } from '@/features/sprint/model/useAutoIngestStore';
 import { useDashboardData } from '@/features/dashboard/model/useDashboardData';
 import { DEFAULT_HOURS_PER_TASK } from '@/features/dashboard/model/valueDefaults';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
+import { usePendingMemento } from '@/shared/hooks/usePendingMemento';
+import {
+  DASHBOARD_MEMENTO_KEY,
+  captureDashboardMemento,
+  resolveDashboardMemento,
+} from '../lib/dashboardMemento';
 import { LiveChip } from './parts/LiveChip';
 import { KpiStrip } from './KpiStrip';
 import { AttentionPanel, useAttentionItems } from './AttentionPanel';
@@ -52,6 +59,22 @@ export function DashboardPage() {
   const { view, setView } = useDashboardViewStore();
   const hoursPerTicket =
     config?.default_hours_saved_per_task ?? DEFAULT_HOURS_PER_TASK;
+
+  // #854 — scroll de la página al volver con la flecha de back.
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const loaded = data.overview !== null;
+  usePendingMemento({
+    key: DASHBOARD_MEMENTO_KEY,
+    capture: () =>
+      captureDashboardMemento({ scrollTop: scrollRef.current?.scrollTop ?? 0 }),
+    ready: loaded,
+    resolve: resolveDashboardMemento,
+    apply: (resolved, scrollTo) => {
+      if (scrollRef.current) {
+        scrollTo(scrollRef.current, { top: resolved.scrollTop });
+      }
+    },
+  });
 
   return (
     <div className="flex h-full w-full flex-col bg-primary">
@@ -112,7 +135,10 @@ export function DashboardPage() {
           />
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto px-container-padding py-5">
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto px-container-padding py-5"
+        >
           {view === 'new' ? (
             <DashboardNew data={data} hoursPerTicket={hoursPerTicket} />
           ) : (

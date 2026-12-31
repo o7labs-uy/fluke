@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { GitBranch, GitCompareArrows, X } from 'lucide-react';
@@ -15,6 +15,12 @@ import { useFleetBranches } from '../model/useFleetBranches';
 import { SourceControlSidebar } from './SourceControlSidebar';
 import { SourceControlAside } from './SourceControlAside';
 import { CommitDetailAside } from './CommitDetailAside';
+import { usePendingMemento } from '@/shared/hooks/usePendingMemento';
+import {
+  SOURCE_CONTROL_MEMENTO_KEY,
+  captureSourceControlMemento,
+  resolveSourceControlMemento,
+} from '../lib/sourceControlMemento';
 import type { LaneColorToken } from '../lib/laneColors';
 import { CommitFileDiffView } from './CommitFileDiffView';
 import { FleetGraphView } from './FleetGraphView';
@@ -112,6 +118,45 @@ export function SourceControlPage() {
     queryFn: () => repoApi.getBranches(selectedRepoId!),
     enabled: !!selectedRepoId,
     staleTime: 30_000,
+  });
+
+  // #854 — al volver con la flecha de back se restaura rama, pestaña, commit,
+  // tabs de diff, ramas ocultas y scroll del grafo. Se aplica una sola vez,
+  // cuando la flota terminó de cargar (si falla, queda la selección vacía).
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  usePendingMemento({
+    key: SOURCE_CONTROL_MEMENTO_KEY,
+    capture: () =>
+      captureSourceControlMemento({
+        repoId: selectedRepoId,
+        selectedId,
+        mainTab,
+        selectedCommit,
+        diffTabs,
+        hiddenBranches: [...hiddenBranches],
+        graphScrollTop:
+          mainTab === 'graph' ? (scrollRef.current?.scrollTop ?? 0) : 0,
+      }),
+    ready: !!selectedRepoId && !fleet.isLoading,
+    resolve: (m) =>
+      resolveSourceControlMemento(m, {
+        repoId: selectedRepoId,
+        branchIds: fleet.branches.map((b) => b.workspace.id),
+      }),
+    apply: (resolved, scrollTo) => {
+      setSelectedId(resolved.selectedId);
+      setMainTab(resolved.mainTab);
+      setSelectedCommit(resolved.selectedCommit);
+      setDiffTabs(resolved.diffTabs);
+      setHiddenBranches(new Set(resolved.hiddenBranches));
+      if (resolved.mainTab === 'graph' && resolved.graphScrollTop > 0) {
+        // restoreScroll reintenta por frame (acotado) hasta que el grafo
+        // cargue y el contenido alcance la altura.
+        if (scrollRef.current) {
+          scrollTo(scrollRef.current, { top: resolved.graphScrollTop });
+        }
+      }
+    },
   });
 
   // The graph must not depend on having active workspaces: fall back to the
@@ -307,7 +352,7 @@ export function SourceControlPage() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
           {mainTab === 'graph' ? (
             selectedRepoId && baseBranch ? (
               <FleetGraphView
