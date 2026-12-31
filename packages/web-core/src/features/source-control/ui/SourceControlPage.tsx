@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { GitBranch, GitCompareArrows, X } from 'lucide-react';
@@ -15,6 +15,13 @@ import { useFleetBranches } from '../model/useFleetBranches';
 import { SourceControlSidebar } from './SourceControlSidebar';
 import { SourceControlAside } from './SourceControlAside';
 import { CommitDetailAside } from './CommitDetailAside';
+import { useNavigationMemento } from '@/shared/hooks/useNavigationMemento';
+import { restoreScroll } from '@/shared/lib/restoreScroll';
+import {
+  SOURCE_CONTROL_MEMENTO_KEY,
+  captureSourceControlMemento,
+  resolveSourceControlMemento,
+} from '../lib/sourceControlMemento';
 import type { LaneColorToken } from '../lib/laneColors';
 import { CommitFileDiffView } from './CommitFileDiffView';
 import { FleetGraphView } from './FleetGraphView';
@@ -113,6 +120,57 @@ export function SourceControlPage() {
     enabled: !!selectedRepoId,
     staleTime: 30_000,
   });
+
+  // #854 — al volver con la flecha de back se restaura rama, pestaña, commit,
+  // tabs de diff, ramas ocultas y scroll del grafo. Se aplica una sola vez,
+  // cuando la flota terminó de cargar (si falla, queda la selección vacía).
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [pendingMemento, setPendingMemento] = useState<Record<
+    string,
+    unknown
+  > | null>(null);
+  const cancelScrollRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelScrollRef.current?.(), []);
+  useNavigationMemento({
+    key: SOURCE_CONTROL_MEMENTO_KEY,
+    capture: () =>
+      captureSourceControlMemento({
+        repoId: selectedRepoId,
+        selectedId,
+        mainTab,
+        selectedCommit,
+        diffTabs,
+        hiddenBranches: [...hiddenBranches],
+        graphScrollTop:
+          mainTab === 'graph' ? (scrollRef.current?.scrollTop ?? 0) : 0,
+      }),
+    restore: setPendingMemento,
+  });
+  useEffect(() => {
+    if (!pendingMemento || !selectedRepoId || fleet.isLoading) return;
+    setPendingMemento(null);
+    const resolved = resolveSourceControlMemento(pendingMemento, {
+      repoId: selectedRepoId,
+      branchIds: fleet.branches.map((b) => b.workspace.id),
+      maxGraphScrollTop: Number.MAX_SAFE_INTEGER,
+    });
+    if (!resolved) return;
+    setSelectedId(resolved.selectedId);
+    setMainTab(resolved.mainTab);
+    setSelectedCommit(resolved.selectedCommit);
+    setDiffTabs(resolved.diffTabs);
+    setHiddenBranches(new Set(resolved.hiddenBranches));
+    if (resolved.mainTab === 'graph' && resolved.graphScrollTop > 0) {
+      const target = resolved.graphScrollTop;
+      // El grafo se monta en el siguiente render; restoreScroll reintenta por frame (acotado).
+      requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (el) {
+          cancelScrollRef.current = restoreScroll(el, { top: target });
+        }
+      });
+    }
+  }, [pendingMemento, selectedRepoId, fleet.isLoading, fleet.branches]);
 
   // The graph must not depend on having active workspaces: fall back to the
   // repo's default branch when the fleet is empty.
@@ -307,7 +365,7 @@ export function SourceControlPage() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
           {mainTab === 'graph' ? (
             selectedRepoId && baseBranch ? (
               <FleetGraphView

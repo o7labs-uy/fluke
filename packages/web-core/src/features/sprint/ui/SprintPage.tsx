@@ -1,3 +1,10 @@
+import { useNavigationMemento } from '@/shared/hooks/useNavigationMemento';
+import { maxScroll, restoreScroll } from '@/shared/lib/restoreScroll';
+import {
+  SPRINT_MEMENTO_KEY,
+  captureSprintMemento,
+  resolveSprintMemento,
+} from '../lib/sprintMemento';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSelectedRepoStore } from '@/shared/stores/useSelectedRepoStore';
 import { useRouter, useSearch } from '@tanstack/react-router';
@@ -203,12 +210,57 @@ function uniqueLabels(issues: RepoIssue[]): IssueLabel[] {
   return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// #854 — el tablero se monta recién cuando los datos terminan de cargar, así que
+// el scroll se restaura con un ref callback (una sola vez por pop).
+function useSprintScrollMemento() {
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const pending = useRef<Record<string, unknown> | null>(null);
+  const cancelRef = useRef<(() => void) | null>(null);
+  const apply = useCallback(() => {
+    const el = boardRef.current;
+    const memento = pending.current;
+    if (!el || !memento) return;
+    pending.current = null;
+    const max = maxScroll(el);
+    const resolved = resolveSprintMemento(memento, {
+      maxScrollTop: max.top,
+      maxScrollLeft: max.left,
+    });
+    if (!resolved) return;
+    cancelRef.current = restoreScroll(el, {
+      top: typeof memento.scrollTop === 'number' ? memento.scrollTop : 0,
+      left: typeof memento.scrollLeft === 'number' ? memento.scrollLeft : 0,
+    });
+  }, []);
+  useNavigationMemento({
+    key: SPRINT_MEMENTO_KEY,
+    capture: () =>
+      captureSprintMemento({
+        scrollTop: boardRef.current?.scrollTop ?? 0,
+        scrollLeft: boardRef.current?.scrollLeft ?? 0,
+      }),
+    restore: (m) => {
+      pending.current = m;
+      apply(); // si el tablero ya está montado; si no, lo hace el ref callback
+    },
+  });
+  useEffect(() => () => cancelRef.current?.(), []);
+  return useCallback(
+    (el: HTMLDivElement | null) => {
+      boardRef.current = el;
+      apply();
+    },
+    [apply]
+  );
+}
+
 export function SprintPage() {
   const { t } = useTranslation('common');
   usePageTitle(t('sprint.title'));
   const appNavigation = useAppNavigation();
   const queryClient = useQueryClient();
   const router = useRouter();
+  const boardRef = useSprintScrollMemento();
 
   // Update URL search params without TanStack Router typed navigate
   // (web-core doesn't have the route type declarations from local-web).
@@ -1108,7 +1160,10 @@ export function SprintPage() {
           </div>
         ) : (
           showBoard && (
-            <div className="flex flex-row gap-4 h-full min-h-0 p-4 overflow-x-auto bg-primary">
+            <div
+              ref={boardRef}
+              className="flex flex-row gap-4 h-full min-h-0 p-4 overflow-x-auto bg-primary"
+            >
               <SprintColumn
                 title={t('sprint.columns.backlog')}
                 count={filteredBacklogIssues.length}
