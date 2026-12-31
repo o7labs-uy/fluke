@@ -196,6 +196,14 @@ pub async fn create(args: DiffStreamArgs) -> Result<DiffStreamHandle, DiffStream
     let watcher_task = tokio::spawn(async move {
         let mut manager = DiffStreamManager::new(manager_args, tx);
         if let Err(e) = manager.run().await {
+            if manager.worktree_is_gone().await {
+                // Archiving deletes the worktree while the diff may be open.
+                // `Finished` keeps the client from reconnecting, which would
+                // recreate the worktree.
+                tracing::debug!("Diff stream finished, worktree is gone: {e}");
+                let _ = manager.tx.send(Ok(LogMsg::Finished)).await;
+                return;
+            }
             tracing::warn!("Diff stream ended: {e}");
             let _ = manager.tx.send(Err(io::Error::other(e.to_string()))).await;
         }
@@ -290,6 +298,9 @@ impl DiffStreamManager {
                 }
                 DiffEvent::Reconcile => {
                     if let Err(e) = self.handle_reconcile().await {
+                        if self.worktree_is_gone().await {
+                            return Err(e);
+                        }
                         tracing::warn!("Reconcile failed: {e}");
                     }
                 }
@@ -649,6 +660,14 @@ impl DiffStreamManager {
             .flatten()
     }
 
+    async fn worktree_is_gone(&self) -> bool {
+        let git = self.args.git_service.clone();
+        let wt = self.args.worktree_path.clone();
+        tokio::task::spawn_blocking(move || !git.is_repo_openable(&wt))
+            .await
+            .unwrap_or(false)
+    }
+
     fn repo_key(&self) -> String {
         self.args
             .path_prefix
@@ -837,4 +856,52 @@ fn setup_git_watcher(
     }
 
     Some((debouncer, rx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Archiving a workspace deletes its worktree under an open diff (#883):
+    /// the stream must finish instead of reporting an error.
+    #[tokio::test]
+    async fn finishes_when_worktree_is_deleted() {
+        let td = tempfile::TempDir::new().unwrap();
+        let repo_path = td.path().join("repo");
+        let worktree_path = td.path().join("wt");
+        let git = GitService::new();
+        git.initialize_repo_with_main_branch(&repo_path).unwrap();
+        git.create_branch(&repo_path, "feature", "main").unwrap();
+        git.add_worktree(&repo_path, &worktree_path, "feature", false)
+            .unwrap();
+
+        let mut stream = create(DiffStreamArgs {
+            git_service: git.clone(),
+            db: DBService {
+                pool: SqlitePool::connect_lazy("sqlite::memory:").unwrap(),
+            },
+            workspace_id: Uuid::new_v4(),
+            repo_id: Uuid::new_v4(),
+            repo_path: repo_path.clone(),
+            worktree_path: worktree_path.clone(),
+            branch: "feature".to_string(),
+            target_branch: "main".to_string(),
+            base_commit: git.get_base_commit(&repo_path, "feature", "main").unwrap(),
+            stats_only: false,
+            path_prefix: None,
+        })
+        .await
+        .unwrap();
+
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !matches!(stream.next().await.unwrap().unwrap(), LogMsg::Ready) {}
+            // Let the watchers start before the folder goes away.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            git.remove_worktree(&repo_path, &worktree_path, true)
+                .unwrap();
+            while !matches!(stream.next().await.unwrap().unwrap(), LogMsg::Finished) {}
+        })
+        .await
+        .expect("the stream should finish once the worktree is gone");
+    }
 }
