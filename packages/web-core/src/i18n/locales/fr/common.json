@@ -1967,6 +1967,26 @@
     "error": "L'action n'a pas pu être effectuée : {{message}}"
   },
   "director": {
+    "dictation": {
+      "start": "Dicter",
+      "stop": "Arrêter la dictée",
+      "listening": "Écoute…",
+      "transcribing": "Transcription…",
+      "downloading": "Téléchargement du modèle vocal : {{percent}} %",
+      "unsupported": "La dictée vocale n'est disponible que dans l'application Windows et macOS",
+      "downloadFailed": "Impossible de télécharger le modèle vocal. Vérifiez la connexion et réessayez.",
+      "download": {
+        "title": "Télécharger le modèle vocal",
+        "message": "La dictée fonctionne sur cet ordinateur et l'audio n'en sort pas. Pour l'utiliser, il faut télécharger une seule fois le modèle Parakeet ({{size}} Mo).",
+        "confirm": "Télécharger"
+      },
+      "error": {
+        "permission": "fluke n'a pas l'autorisation d'utiliser le micro. Activez-la dans les réglages de confidentialité du système.",
+        "noMicrophone": "Impossible d'utiliser le micro. Vérifiez qu'il est bien connecté.",
+        "noSpeech": "Rien n'a été entendu. Réessayez.",
+        "failed": "Impossible de transcrire l'audio. Réessayez ou écrivez le message."
+      }
+    },
     "appErrors": {
       "existing": "Fluke · Erreur déjà signalée",
       "title": "Fluke a détecté une erreur de l’application",

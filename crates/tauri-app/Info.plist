@@ -6,6 +6,8 @@
 	<string>fluke</string>
 	<key>CFBundleName</key>
 	<string>fluke</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>fluke uses the microphone to turn what you dictate into text on this computer.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

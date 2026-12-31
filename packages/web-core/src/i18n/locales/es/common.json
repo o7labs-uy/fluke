@@ -2254,6 +2254,26 @@
     "error": "No se pudo completar la acción: {{message}}"
   },
   "director": {
+    "dictation": {
+      "start": "Dictar",
+      "stop": "Terminar de dictar",
+      "listening": "Escuchando…",
+      "transcribing": "Transcribiendo…",
+      "downloading": "Descargando modelo de voz: {{percent}} %",
+      "unsupported": "El dictado por voz solo está disponible en la app de Windows y macOS",
+      "downloadFailed": "No se pudo descargar el modelo de voz. Revisa la conexión y vuelve a intentarlo.",
+      "download": {
+        "title": "Descargar modelo de voz",
+        "message": "El dictado funciona en esta computadora y el audio no sale de ella. Para usarlo hay que descargar una sola vez el modelo Parakeet ({{size}} MB).",
+        "confirm": "Descargar"
+      },
+      "error": {
+        "permission": "fluke no tiene permiso para usar el micrófono. Actívalo en los ajustes de privacidad del sistema.",
+        "noMicrophone": "No se pudo usar el micrófono. Revisa que haya uno conectado.",
+        "noSpeech": "No se escuchó nada. Prueba de nuevo.",
+        "failed": "No se pudo transcribir el audio. Prueba de nuevo o escribe el mensaje."
+      }
+    },
     "appErrors": {
       "existing": "Fluke · Error ya reportado",
       "title": "Fluke detectó un error de la app",

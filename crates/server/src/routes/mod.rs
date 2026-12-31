@@ -16,6 +16,7 @@ pub mod config;
 pub mod containers;
 pub mod dashboard;
 pub mod data_export;
+pub mod dictation;
 pub mod director;
 pub mod editor_server;
 pub mod events;
@@ -67,6 +68,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(filesystem::router())
         .merge(github::router())
         .merge(plan::router())
+        .merge(dictation::router())
         .merge(director::router())
         .merge(app_errors::router())
         .merge(milestone_runs::router())

@@ -9,6 +9,7 @@ pub mod concurrency;
 pub mod config;
 pub mod container;
 pub mod design_artifacts;
+pub mod dictation;
 pub mod diff_stream;
 pub mod director;
 pub mod events;

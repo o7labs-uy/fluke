@@ -1955,6 +1955,26 @@
     "error": "无法完成操作：{{message}}"
   },
   "director": {
+    "dictation": {
+      "start": "语音输入",
+      "stop": "停止语音输入",
+      "listening": "正在聆听…",
+      "transcribing": "正在转写…",
+      "downloading": "正在下载语音模型：{{percent}}%",
+      "unsupported": "语音输入仅在 Windows 和 macOS 应用中可用",
+      "downloadFailed": "无法下载语音模型。请检查网络连接后重试。",
+      "download": {
+        "title": "下载语音模型",
+        "message": "语音输入在本机运行，音频不会离开这台电脑。使用前需要下载一次 Parakeet 模型（{{size}} MB）。",
+        "confirm": "下载"
+      },
+      "error": {
+        "permission": "fluke 没有使用麦克风的权限。请在系统隐私设置中开启。",
+        "noMicrophone": "无法使用麦克风。请检查是否已连接。",
+        "noSpeech": "没有听到声音。请重试。",
+        "failed": "无法转写音频。请重试或直接输入消息。"
+      }
+    },
     "appErrors": {
       "existing": "Fluke · 错误已报告",
       "title": "Fluke 检测到应用错误",

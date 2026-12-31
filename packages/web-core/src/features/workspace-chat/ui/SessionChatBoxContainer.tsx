@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
 import {
@@ -29,6 +29,9 @@ import { useComposerPrefillStore } from '../model/store/useComposerPrefillStore'
 import { useSessionQueueInteraction } from '../model/hooks/useSessionQueueInteraction';
 import { useSessionSend } from '../model/hooks/useSessionSend';
 import { useSessionAttachments } from '../model/hooks/useSessionAttachments';
+import { useIsAssistantChat } from '../model/contexts/AssistantChatContext';
+import { appendDictation } from '../lib/dictation';
+import { DictationButton } from './DictationButton';
 import { useMessageEditRetry } from '../model/hooks/useMessageEditRetry';
 import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
 import { useWorkspaceBranch } from '../model/hooks/useWorkspaceBranch';
@@ -641,6 +644,10 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     reviewContext,
   ]);
 
+  // Dictation, only in Fluke's chat
+  const isAssistantChat = useIsAssistantChat();
+  const [dictationError, setDictationError] = useState<string | null>(null);
+
   // Editor change handler
   const handleEditorChange = useCallback(
     (value: string) => {
@@ -651,6 +658,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         setLocalMessage(value);
       }
       if (sendError) clearError();
+      setDictationError(null);
     },
     [
       isQueued,
@@ -662,6 +670,9 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       setLocalMessage,
     ]
   );
+
+  const handleDictation = (text: string) =>
+    handleEditorChange(appendDictation(localMessageRef.current, text));
 
   // Handle feedback submission
   const handleSubmitFeedback = useCallback(async () => {
@@ -1123,7 +1134,16 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
         conflictedFilesCount,
         onResolveConflicts: handleResolveConflicts,
       }}
-      error={sendError}
+      error={dictationError ?? sendError}
+      footerExtra={
+        isAssistantChat && (
+          <DictationButton
+            disabled={areAttachmentInputsDisabled}
+            onText={handleDictation}
+            onError={setDictationError}
+          />
+        )
+      }
       agent={effectiveExecutor}
       todos={todos}
       inProgressTodo={inProgressTodo}

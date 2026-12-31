@@ -1955,6 +1955,26 @@
     "error": "無法完成操作：{{message}}"
   },
   "director": {
+    "dictation": {
+      "start": "語音輸入",
+      "stop": "停止語音輸入",
+      "listening": "正在聆聽…",
+      "transcribing": "正在轉寫…",
+      "downloading": "正在下載語音模型：{{percent}}%",
+      "unsupported": "語音輸入僅在 Windows 和 macOS 應用程式中可用",
+      "downloadFailed": "無法下載語音模型。請檢查網路連線後重試。",
+      "download": {
+        "title": "下載語音模型",
+        "message": "語音輸入在本機執行，音訊不會離開這台電腦。使用前需要下載一次 Parakeet 模型（{{size}} MB）。",
+        "confirm": "下載"
+      },
+      "error": {
+        "permission": "fluke 沒有使用麥克風的權限。請在系統隱私權設定中開啟。",
+        "noMicrophone": "無法使用麥克風。請檢查是否已連接。",
+        "noSpeech": "沒有聽到聲音。請重試。",
+        "failed": "無法轉寫音訊。請重試或直接輸入訊息。"
+      }
+    },
     "appErrors": {
       "existing": "Fluke · 錯誤已回報",
       "title": "Fluke 偵測到應用程式錯誤",

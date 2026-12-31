@@ -561,6 +561,12 @@ export type PlayAllMilestonesRequest = { milestones: Array<string>, step_mode: b
 
 export type StepModeRequest = { step_mode: boolean, };
 
+export type DictationModelState = "unsupported" | "missing" | "downloading" | "failed" | "ready";
+
+export type DictationStatus = { state: DictationModelState, downloaded_bytes: number, total_bytes: number, };
+
+export type DictationTranscript = { text: string, };
+
 export type FieldCheck = { key: string, required: boolean, filled: boolean, };
 
 export type MissionItemView = { item: MissionItem, checklist: Array<FieldCheck>, };
