@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useHostId } from '@/shared/providers/HostIdProvider';
@@ -11,6 +11,7 @@ import {
   appErrorsStore,
   useAppErrorsLive,
   ignoreAppError,
+  loadAppErrorReportPreview,
   reportAppErrorAsBug,
   useErrorShellStore,
   useLocalAppErrorsStore,
@@ -131,6 +132,16 @@ function AppErrorActions({
         ? { number: error.issue.number, url: error.issue.url }
         : null;
   const sending = report?.status === 'sending';
+  // Preview of exactly what will be published; null = closed.
+  const [preview, setPreview] = useState<
+    { title: string; body: string } | 'loading' | 'failed' | null
+  >(null);
+  const openPreview = async () => {
+    setPreview('loading');
+    const loaded = await loadAppErrorReportPreview(error.fingerprint, scope);
+    setPreview(loaded ?? 'failed');
+  };
+  const previewOpen = !created && !sending && preview !== null;
   return (
     <div className="mt-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -153,8 +164,12 @@ function AppErrorActions({
         ) : (
           <button
             type="button"
-            disabled={sending}
-            onClick={() => void reportAppErrorAsBug(error.fingerprint, scope)}
+            disabled={sending || preview === 'loading'}
+            onClick={() =>
+              report?.status === 'failed' && preview === null
+                ? void reportAppErrorAsBug(error.fingerprint, scope)
+                : void openPreview()
+            }
             className={APP_ERROR_BUTTON}
           >
             {sending
@@ -165,6 +180,48 @@ function AppErrorActions({
           </button>
         )}
       </div>
+      {previewOpen && (
+        <div className="mt-2">
+          {preview === 'failed' || preview === 'loading' ? (
+            preview === 'failed' && (
+              <p role="alert" className="text-label text-error">
+                {t('director.appErrors.previewFailed')}
+              </p>
+            )
+          ) : (
+            <>
+              <p className="text-label text-low">
+                {t('director.appErrors.previewNote')}
+              </p>
+              <p className="mt-1 break-words text-label font-semibold text-normal">
+                {preview.title}
+              </p>
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-secondary p-2 font-mono text-label text-normal">
+                {preview.body}
+              </pre>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreview(null);
+                    void reportAppErrorAsBug(error.fingerprint, scope);
+                  }}
+                  className={APP_ERROR_BUTTON}
+                >
+                  {t('director.appErrors.authorize')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreview(null)}
+                  className={APP_ERROR_BUTTON}
+                >
+                  {t('director.appErrors.cancel')}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {report?.status === 'failed' && (
         <p role="alert" className="mt-2 break-words text-label text-error">
           {t(

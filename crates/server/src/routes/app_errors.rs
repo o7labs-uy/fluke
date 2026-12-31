@@ -26,6 +26,11 @@ use crate::DeploymentImpl;
 /// Repository that receives issues created from app errors.
 const BUG_REPORT_REPO: &str = "o7labs-uy/fluke";
 const MAX_TITLE_CHARS: usize = 100;
+const MAX_LOG_LINES: usize = 50;
+/// GitHub rejects bodies over 65536 chars; stay well below it.
+const MAX_BODY_CHARS: usize = 60_000;
+/// Budget for the stack and log sections, leaving room for the fixed fields.
+const MAX_CONTEXT_CHARS: usize = 48_000;
 /// Issues closed longer ago than this do not count: the error came back.
 const RECENT_DAYS: i64 = 90;
 /// How long a new error may stay hidden while its issue is searched.
@@ -40,6 +45,7 @@ pub fn router() -> Router<DeploymentImpl> {
         .route("/app-errors", get(snapshot))
         .route("/app-errors/{fingerprint}/ignore", post(ignore))
         .route("/app-errors/{fingerprint}/report-bug", post(report_bug))
+        .route("/app-errors/{fingerprint}/report-preview", get(report_preview))
         .layer(DefaultBodyLimit::max(32 * 1024))
 }
 
@@ -87,7 +93,87 @@ fn fenced(text: &str) -> String {
     format!("{fence}\n{text}\n{fence}")
 }
 
-fn issue_body(error: &AppErrorSummary, screen: &str) -> String {
+const TRUNCATED: &str = "\n... (truncated)";
+
+/// First `max` chars of `text`, with a marker when something was cut.
+fn truncate_head(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push_str(TRUNCATED);
+    out
+}
+
+/// Newest log lines that fit in `max` chars; the oldest ones are dropped first.
+fn fit_log(logs: &[String], max: usize) -> String {
+    let skip = logs.len().saturating_sub(MAX_LOG_LINES);
+    let mut kept: Vec<String> = Vec::new();
+    let mut used = 0;
+    for line in logs[skip..].iter().rev() {
+        let len = line.chars().count() + 1;
+        if used + len > max {
+            if kept.is_empty() {
+                // Even the newest line is too long: keep its head.
+                kept.push(truncate_head(line, max));
+            }
+            kept.insert(0, "... (older log lines omitted)".to_owned());
+            break;
+        }
+        used += len;
+        kept.insert(0, line.clone());
+    }
+    kept.join("\n")
+}
+
+/// Stack and log sections from the captured context (empty when none), within
+/// `budget` chars: stacks are truncated and the oldest log lines dropped first.
+fn context_sections(context: &ErrorContext, budget: usize) -> String {
+    let mut out = String::new();
+    let mut section = |title: &str, text: &str| {
+        let text = text.trim();
+        if !text.is_empty() {
+            out.push_str(&format!("## {title}\n\n{}\n\n", fenced(text)));
+        }
+    };
+    let stack_cap = budget / 4;
+    let stack = context.stack.as_deref().map(|t| truncate_head(t, stack_cap));
+    let component = context
+        .component_stack
+        .as_deref()
+        .map(|t| truncate_head(t, stack_cap));
+    let used = stack.as_ref().map_or(0, |t| t.chars().count())
+        + component.as_ref().map_or(0, |t| t.chars().count());
+    if let Some(stack) = &stack {
+        section("Stack", stack);
+    }
+    if let Some(stack) = &component {
+        section("Component stack", stack);
+    }
+    section("Recent log", &fit_log(&context.logs, budget.saturating_sub(used)));
+    out
+}
+
+/// Body of the issue. Everything except the fingerprint line is redacted (home
+/// paths, user names, emails, known tokens) because it is published. The
+/// fingerprint is appended after redaction and after the size cap, so the
+/// duplicate search always finds it and GitHub never rejects the body for size.
+fn issue_body(error: &AppErrorSummary, context: Option<&ErrorContext>, screen: &str) -> String {
+    let mut budget = MAX_CONTEXT_CHARS;
+    loop {
+        let extra = context
+            .map(|c| context_sections(c, budget))
+            .unwrap_or_default();
+        let body = app_errors::redact(&issue_body_raw(error, &extra, screen));
+        // Redaction may lengthen a few paths; shrink the context until it fits.
+        if body.chars().count() <= MAX_BODY_CHARS || budget < 1_000 {
+            return format!("{body}Fingerprint: {}\n", error.fingerprint);
+        }
+        budget /= 2;
+    }
+}
+
+fn issue_body_raw(error: &AppErrorSummary, extra: &str, screen: &str) -> String {
     let screen = screen.split_whitespace().collect::<Vec<_>>().join(" ");
     format!(
         "Reported from the app error notice.\n\n\
@@ -100,10 +186,10 @@ fn issue_body(error: &AppErrorSummary, screen: &str) -> String {
          - Screen: `{screen}` (UI route open when the notice was reported; the error may have happened on an earlier screen)\n\
          - Source: `{source}`\n\
          - Location: `{location}`\n\n\
-         ## Environment\n\n\
+         {extra}## Environment\n\n\
          - App version: {version}\n\
-         - OS: {os}\n\n\
-         Fingerprint: {fingerprint}\n",
+         - OS: {os}\n\n",
+        extra = extra,
         message = fenced(&error.message),
         first = iso(error.first_seen),
         last = iso(error.last_seen),
@@ -113,7 +199,6 @@ fn issue_body(error: &AppErrorSummary, screen: &str) -> String {
         screen = screen.replace('`', "'"),
         version = utils::version::APP_VERSION,
         os = std::env::consts::OS,
-        fingerprint = error.fingerprint,
     )
 }
 
@@ -397,6 +482,39 @@ where
     errors
 }
 
+/// Exactly what would be published: title and redacted body, with the stack
+/// and log context captured for this error. Used by the preview and by create.
+fn build_report(error: &AppErrorSummary, fingerprint: &str, screen: &str) -> (String, String) {
+    let context = app_errors::find_error(fingerprint).map(|e| e.context);
+    (
+        issue_title(&app_errors::redact(&error.message)),
+        issue_body(error, context.as_ref(), screen),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct PreviewQuery {
+    #[serde(default)]
+    screen: String,
+}
+
+/// Preview shown to the user before authorizing; nothing is sent anywhere.
+async fn report_preview(
+    Path(fingerprint): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<PreviewQuery>,
+) -> Response {
+    if !valid_fingerprint(&fingerprint) || query.screen.len() > 512 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match app_errors::find(&fingerprint) {
+        Some(error) => {
+            let (title, body) = build_report(&error, &fingerprint, &query.screen);
+            Json(serde_json::json!({ "title": title, "body": body })).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, Json(ReportFailure::code("gone"))).into_response(),
+    }
+}
+
 /// Serializes reports so a double click cannot create two issues.
 static REPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -426,9 +544,10 @@ where
         app_errors::set_reported(fingerprint, issue.clone());
         return Ok(issue);
     }
+    let (title, body) = build_report(&error, fingerprint, screen);
     let payload = serde_json::to_vec(&serde_json::json!({
-        "title": issue_title(&error.message),
-        "body": issue_body(&error, screen),
+        "title": title,
+        "body": body,
         "labels": ["bug"],
     }))
     .map_err(|_| {
@@ -603,7 +722,7 @@ mod tests {
 
     #[test]
     fn body_has_required_fields() {
-        let body = issue_body(&sample("boom ``` fence"), "/workspaces/abc");
+        let body = issue_body(&sample("boom ``` fence"), None, "/workspaces/abc");
         assert!(body.contains("boom ``` fence"));
         assert!(body.contains("fp-0123456789ab"));
         assert!(body.contains("2023-11-14T22:13:20Z"));
@@ -612,6 +731,40 @@ mod tests {
         assert!(body.contains("/workspaces/abc"));
         assert!(body.contains("server a.rs:1"));
         assert!(body.contains("````\nboom ``` fence\n````"));
+    }
+
+    #[test]
+    fn body_stays_under_the_github_limit_and_ends_with_the_fingerprint() {
+        let context = ErrorContext {
+            stack: Some("s".repeat(4096)),
+            component_stack: Some("c".repeat(4096)),
+            logs: (0..50).map(|i| format!("{i}{}", "l".repeat(4095))).collect(),
+            ..Default::default()
+        };
+        let body = issue_body(&sample("boom"), Some(&context), "/");
+        assert!(body.chars().count() <= 65_000, "{}", body.chars().count());
+        assert!(body.ends_with("Fingerprint: fp-0123456789ab\n"));
+        // Oldest log lines go first; the newest one survives.
+        assert!(body.contains(&format!("49{}", "l".repeat(100))));
+        assert!(body.contains("omitted"));
+        // Preview and create share this builder, so both are capped.
+    }
+
+    #[test]
+    fn body_includes_stack_and_log_redacted_and_keeps_fingerprint() {
+        let context = ErrorContext {
+            stack: Some("at /home/alice/app/src/a.rs:1".into()),
+            logs: vec!["INFO ok".into(), "WARN token=supersecret1".into()],
+            ..Default::default()
+        };
+        let body = issue_body(&sample("boom in /Users/bob/x"), Some(&context), "/");
+        assert!(body.contains("## Stack"));
+        assert!(body.contains("## Recent log"));
+        assert!(body.contains("INFO ok"));
+        assert!(body.contains("Fingerprint: fp-0123456789ab"));
+        for leaked in ["alice", "bob", "supersecret1"] {
+            assert!(!body.contains(leaked), "{leaked} leaked: {body}");
+        }
     }
 
     #[tokio::test]
@@ -820,7 +973,7 @@ mod tests {
         assert!(search(vec![], false, 1).is_err());
         assert!(parse_search("not json", fp, cutoff).is_err());
         // What issue_body writes is what the search looks for.
-        let body = issue_body(&sample("boom"), "/");
+        let body = issue_body(&sample("boom"), None, "/");
         assert_eq!(
             search(vec![item(3, "open", None, &body)], false, 0),
             Ok(Some(3))

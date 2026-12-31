@@ -153,6 +153,32 @@ async function sendIgnore(
   }
 }
 
+/** Redacted title and body exactly as they would be published; sends nothing. */
+export async function loadAppErrorReportPreview(
+  fingerprint: string,
+  scope: AppErrorScope = 'current'
+): Promise<{ title: string; body: string } | null> {
+  try {
+    const screen = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const response = await makeLocalApiRequest(
+      `/api/app-errors/${encodeURIComponent(fingerprint)}/report-preview?screen=${encodeURIComponent(screen)}`,
+      {
+        headers: { Accept: 'application/json' },
+        hostScope: 'explicit',
+        hostId: scope === 'local' ? null : getCurrentHostId(),
+        cache: 'no-store',
+      }
+    );
+    if (!response.ok) return null;
+    const body = (await response.json()) as { title?: string; body?: string };
+    return typeof body.title === 'string' && typeof body.body === 'string'
+      ? { title: body.title, body: body.body }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Create a GitHub issue for the error. The backend is idempotent per
  * fingerprint, so a double click or retry returns the same issue. The notice
  * stays visible whatever happens; failures only set the card's state. */

@@ -42,6 +42,48 @@ fn summary(text: &str) -> String {
     result
 }
 
+/// Remove what must not leave the machine in a published report: the home
+/// directory and user name in paths, and well-known tokens and secrets.
+pub fn redact(text: &str) -> String {
+    static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    let rules = RULES.get_or_init(|| {
+        [
+            (
+                r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
+                "<email>",
+            ),
+            (
+                r"(?i)\b(?:github_pat_|ghp_|gho_|ghu_|ghs_|ghr_)[A-Za-z0-9_]{16,}",
+                "<token>",
+            ),
+            (r"\bsk-[A-Za-z0-9_-]{16,}", "<token>"),
+            (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "<token>"),
+            (r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", "Bearer <token>"),
+            (
+                r#"(?i)\b((?:api[_-]?key|token|secret|password|passwd|authorization)["']?\s*[:=]\s*)["']?[^\s"',;&]+"#,
+                "${1}<redacted>",
+            ),
+            (r"(?i)([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s]+", "${1}<user>"),
+            (r"(/Users/|/home/)[^/\s]+", "${1}<user>"),
+        ]
+        .into_iter()
+        .filter_map(|(pattern, replacement)| Regex::new(pattern).ok().map(|r| (r, replacement)))
+        .collect()
+    });
+    let mut result = text.to_owned();
+    if let Some(home) = dirs::home_dir().and_then(|h| h.to_str().map(str::to_owned))
+        && home.len() > 3
+    {
+        for variant in [home.replace('\\', "/"), home] {
+            result = result.replace(&variant, "<home>");
+        }
+    }
+    for (regex, replacement) in rules {
+        result = regex.replace_all(&result, *replacement).into_owned();
+    }
+    result
+}
+
 pub fn normalize(text: &str) -> String {
     // Order matters: redact compound identifiers before their numbers.
     static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
@@ -353,6 +395,15 @@ impl Store {
             .map(|entry| Self::summarize(entry, &reported))
     }
 
+    fn find_error(&self, fingerprint: &str) -> Option<AppError> {
+        self.state
+            .load()
+            .active
+            .iter()
+            .find(|entry| entry.error.fingerprint == fingerprint)
+            .map(|entry| entry.error.clone())
+    }
+
     fn set_reported(&self, fingerprint: &str, issue: ReportedIssue) {
         if let Ok(mut reported) = self.reported.lock() {
             reported.insert(fingerprint.to_owned(), issue);
@@ -421,6 +472,11 @@ pub fn ignore(fingerprint: &str) -> bool {
 /// Active error by fingerprint (same shape as a snapshot entry).
 pub fn find(fingerprint: &str) -> Option<AppErrorSummary> {
     store().find(fingerprint)
+}
+
+/// Full error (with log and stack context) by fingerprint. Server-side only.
+pub fn find_error(fingerprint: &str) -> Option<AppError> {
+    store().find_error(fingerprint)
 }
 
 /// Remember the issue created for a fingerprint so repeats never duplicate it.
@@ -688,6 +744,21 @@ pub struct FrontendReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redact_removes_user_paths_and_secrets() {
+        let text = "open /home/alice/proj/a.rs C:\\Users\\Bob\\x /Users/carol/y \
+                    token=abc123def Bearer abcdefgh12345 ghp_0123456789abcdefghij";
+        let out = redact(text);
+        for secret in ["alice", "Bob", "carol", "abc123def", "abcdefgh12345", "ghp_0123"] {
+            assert!(!out.contains(secret), "{secret} leaked: {out}");
+        }
+        assert!(out.contains("/home/<user>/proj/a.rs"));
+        assert!(out.contains("token=<redacted>"));
+        assert_eq!(redact("by dev@example.co.uk now"), "by <email> now");
+        assert_eq!(redact("plain message 42"), "plain message 42");
+    }
+
     #[test]
     fn stable_fingerprints() {
         assert_eq!(
