@@ -992,6 +992,8 @@
         "waitingDecisionDetail": "#{{n}}",
         "waitingDesignerTitle": "停止中: アクティブな Designer がいません",
         "waitingDesignerDetail": "#{{n}} はデザインの issue です。続行するには Designer を有効にしてください",
+        "waitingDeveloperTitle": "停止中：有効な Developer がいません",
+        "waitingDeveloperDetail": "#{{n}} を担当できるプロファイルがありません。Developer を作成または有効化してください",
         "waitingTitle": "停止中",
         "failedDetail": "#{{n}} が失敗しました。再割り当てかクローズで続行",
         "pausedTitle": "一時停止中",

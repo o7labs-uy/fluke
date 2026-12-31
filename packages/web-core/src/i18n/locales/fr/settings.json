@@ -259,6 +259,19 @@
           }
         }
       },
+      "team": {
+        "title": "Équipe",
+        "description": "Comment Fluke et l'Analyst choisissent les profils, agents et modèles.",
+        "priority": {
+          "label": "Priorité de l'équipe",
+          "helper": "Ce que Fluke optimise lorsqu'il propose l'équipe (profil, agent et modèle) et ce que l'Analyst favorise pour choisir qui implémente chaque issue. Fluke ne crée jamais de profil et ne change jamais d'agent ou de modèle sans votre confirmation.",
+          "options": {
+            "costs": "Privilégier les coûts",
+            "quality": "Privilégier la qualité",
+            "balanced": "Équilibré"
+          }
+        }
+      },
       "notifications": {
         "title": "Notifications",
         "description": "Contrôlez quand et comment vous recevez des notifications.",

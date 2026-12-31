@@ -1271,6 +1271,8 @@
         "waitingDecisionDetail": "on #{{n}}",
         "waitingDesignerTitle": "Stopped: no active Designer",
         "waitingDesignerDetail": "#{{n}} is a design issue; activate a Designer to continue",
+        "waitingDeveloperTitle": "Stopped: no active Developer",
+        "waitingDeveloperDetail": "#{{n}} has nobody to take it; create or activate a Developer to continue",
         "waitingTitle": "Stopped",
         "failedDetail": "#{{n}} failed; reassign or close it to continue",
         "pausedTitle": "Paused",

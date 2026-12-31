@@ -259,6 +259,19 @@
           }
         }
       },
+      "team": {
+        "title": "團隊",
+        "description": "Fluke 與 Analyst 如何選擇設定檔、代理與模型。",
+        "priority": {
+          "label": "團隊優先順序",
+          "helper": "Fluke 在提出團隊陣容(設定檔、代理與模型)時的最佳化目標,以及 Analyst 為每個 issue 選擇實作者時的傾向。未經你的確認,Fluke 絕不會建立設定檔或變更代理、模型。",
+          "options": {
+            "costs": "優先成本",
+            "quality": "優先品質",
+            "balanced": "平衡"
+          }
+        }
+      },
       "notifications": {
         "title": "通知",
         "description": "控制何時與如何接收通知。",

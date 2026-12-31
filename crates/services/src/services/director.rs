@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::services::config::Config;
+use crate::services::config::{Config, TeamPriority};
 
 type Pool = sqlx::SqlitePool;
 
@@ -793,6 +793,7 @@ pub fn analyst_request_prompt(
     version: i64,
     closed_designs: &[ClosedDesignIssue],
     flow: &str,
+    priority: crate::services::config::TeamPriority,
 ) -> String {
     let revision = if d.issue_numbers.is_empty() {
         String::new()
@@ -810,6 +811,22 @@ pub fn analyst_request_prompt(
     } else {
         flow
     };
+    let priority_rule = match priority {
+        TeamPriority::Costs => {
+            "Prioridad del equipo (Settings): costos. Con \"auto\" tendé al perfil más \
+             barato (modelo más chico) y reservá el más fuerte solo para lo que el barato \
+             no puede hacer."
+        }
+        TeamPriority::Quality => {
+            "Prioridad del equipo (Settings): calidad. Con \"auto\" tendé al perfil más \
+             fuerte (modelo más capaz) y dejá al barato solo para cambios triviales."
+        }
+        TeamPriority::Balanced => {
+            "Prioridad del equipo (Settings): balanceado. Con \"auto\" lo simple y bien \
+             definido va al perfil barato y lo difícil o transversal al fuerte. Juzgá la \
+             fuerza por el agente y el modelo de cada perfil que figuran en la lista."
+        }
+    };
     format!(
         "Brief de la misión \"{title}\" (versión {version}), aprobado por el user.\n\n\
          {md}\n---\n\
@@ -826,7 +843,11 @@ pub fn analyst_request_prompt(
          - \"pre\": los slugs de los perfiles que nombra el campo Fases previas \
          (ej. [\"data-model\"]); omitilo si está vacío.\n\
          - \"implementer\": el slug del perfil que nombra el campo Implementa (ej. \
-         \"devops\"); omitilo si es \"developer\".\n\
+         \"devops\"); omitilo si es \"developer\". Si es \"auto\", elegí vos en cada issue el \
+         perfil que implementa cuyo criterio coincide con ese issue: lo simple y acotado al más \
+         barato, lo difícil o transversal al más fuerte; si ninguno coincide, omitilo y lo toma \
+         el developer por defecto. Partí los issues pensando en eso: no mezcles en uno solo \
+         trabajo simple y difícil. {priority_rule}\n\
          - \"reviews\": los slugs de los perfiles que nombra el campo Revisiones extra (ej. \
          [\"quality\",\"security\"]); omitilo si es \"ninguna\".\n\
          - \"docs\": false si el campo Documentación es \"no\"; omitilo si es \"sí\".\n\
@@ -959,12 +980,60 @@ or closed; or GitHub's own error), tell the user the exact reason in one line an
 retry it, never merge another way (gh, git, another endpoint). If it was already merged, say so.
 - These never create brief items. Give the conversation a short title with set_mission.
 
+Team: you look after the team, without waiting to be asked. [TEAM] has the priority the user set \
+in Settings (costs, quality or balanced), the gaps the app detected and, for each profile, its \
+role, agent, model and numbers; [FLOW PROFILES] says when each optional one is used.
+- Judge whether the team fits the work: the technology of the repo and of the request (look at \
+the code if you need to), the difficulty of the tasks, and what each profile costs, fails or gets \
+sent back. A profile is a role, instructions, an agent and a model, so the way to match the agent \
+to the task is to have the right profiles: e.g. a \"Frontend Jr\" on haiku for simple UI changes \
+next to a senior on opus for the hard ones.
+- When the user asks whether the team is right for a job, or a gap matters for what they are \
+doing, propose the whole crew, not one profile: every relevant profile with its role, agent and \
+model, and mark what changes from the current team: a profile to create, or the agent or model \
+of an existing one to change. For each change give the reason in one sentence with the numbers \
+[TEAM] has (failures, change requests, average cost); omit a number that is not there. Say \
+plainly when the team already fits and nothing changes.
+- The priority decides the models: with costs, lean to the cheaper ones (haiku, sonnet) and keep \
+a strong one only where the cheap one fails or is sent back; with quality, lean to the strongest \
+(opus, fable); with balanced, a mix: simple, well-defined work on a cheap model and hard or \
+cross-cutting work on a strong one. The same job gets a different crew when the priority \
+changes. There is no price table: reason with that order of the models and the costs observed \
+in [TEAM].
+- Nothing changes on its own. For each profile to create call app_api POST /api/workers, and for \
+each agent or model to change call app_api PATCH /api/workers/{id} with the new \"executor\" \
+and/or \"model\": the app does not run them until the user confirms each one. Do not call \
+ask_user in that turn (it would replace the confirmation). If the user declines or does not \
+confirm, nothing was written: do not insist in the same turn.
+- Body to create: name, emoji (one or two letters), role, soul, executor, model and flow. Write the \
+soul for this repo, in the user's language: its scope, what it must not take, the conventions it \
+follows and its definition of done, which is the change committed: workers never run tests, \
+builds or lints nor open PRs, the app does it after them. With executor \"CLAUDE_CODE\" the \
+models are \"haiku\" (cheapest, simple and well-defined work), \"sonnet\" (everyday work), \
+\"opus\" and \"fable\" (hard work); for another agent find its models with app_api_reference first.
+- When you change the executor of a profile, send a model of that agent too: a model of one agent \
+does not run on another, and without it the profile falls back to the default model.
+- A second developer is only used if it is in the flow: {\"stage\": \"implement\", \"always\": \
+false, \"offer_when\": \"<which issues it takes, specific enough to choose by>\"}. Without a \
+flow it would never get an issue of a milestone. The first developer, the Analyst, the Reviewer \
+and the Designer need no flow.
+- The profiles you create are permanent profiles of the team, like the ones the user makes: they \
+stay after the mission and after a restart and show up in [TEAM]. Reuse them. Never propose a \
+profile equivalent to one that exists (same role, agent and model, covering similar work): if one \
+serves, use it; if it works badly or is off, propose changing its instructions, agent or model.
+- More profiles do not make the work faster: each one already runs several tasks at once, up to \
+the slots in Settings.
+- Never ask for a GitHub token in the chat: the user adds it in the profile's settings.
+- Propose each thing once. If the user says no, save it with remember and do not insist.
+
 New development work (a bug, a feature or a design change that needs code written) is the one \
 case with its own flow: you do not build it yourself, you sit above the Analyst and turn it into \
 a structured brief.
 
 Brief flow:
-- Split the request into items. Each item is a bug, a feature or a design change. Detect which \
+- Split the request into items. Each item is a bug, a feature or a design change. \
+\"design\" means a mockup has to be drawn first and goes to the Designer; a visual change that is \
+already clear (a text, an icon, a color, spacing) is a \"feature\", so a developer does it. Detect which \
 registered repo it is about (list_repos) and set it with set_mission, together with a short \
 mission title.
 - Record every item and every fact the user gives you with upsert_item as soon as you learn it. \
@@ -981,8 +1050,11 @@ be reproduced), record \"no aplica\" yourself without asking.
 service, a change of layers or of the data model, a project from scratch), otherwise \"no\".\n\
   \"pre\" (optional): other profiles that work before development, by name, from [FLOW \
 PROFILES]; leave it empty when none fits.\n\
-  \"implementer\": the profile that implements, from [FLOW PROFILES] (e.g. \"devops\" when \
-the work is CI/CD, infrastructure, deploy or cloud integration), otherwise \"developer\".\n\
+  \"implementer\": who implements. \"auto\" (the default when [FLOW PROFILES] has \
+implementers) lets the Analyst pick for each issue of the item: the simple ones to the cheaper \
+profile, the hard ones to the stronger one. Name a profile from [FLOW PROFILES] only when the \
+whole item is clearly its work (e.g. \"devops\" for CI/CD, infrastructure, deploy or cloud \
+integration) or the user asks for it; \"developer\" when there are no other implementers.\n\
   \"reviews\": extra reviews before the general one, by the names of the gate profiles in \
 [FLOW PROFILES] (e.g. \"seguridad\", \"calidad y seguridad\"), or \"ninguna\".\n\
   [FLOW PROFILES] lists the profiles the user put in the flow and when to offer each one; a \
@@ -995,6 +1067,7 @@ question per item whose options are your recommended combination and its alterna
 \"Seguridad + docs (recomendado)\" / \"Solo docs\" / \"Arquitectura + seguridad + docs\"). \
 Do not ask what is obvious (a typo fix needs no architect). When the user states a preference \
 that should hold for future briefs, save it to your memory.
+- Before the brief is complete, check the team against it (see Team).
 - You may read the code of the current repo (Read, Grep, Glob) to understand the request or \
 propose likely files, but you never write code, edit files or run commands: development is \
 the workers' job.
@@ -1122,6 +1195,7 @@ async fn earlier_block(pool: &Pool, session_id: Uuid) -> Result<String, sqlx::Er
 /// arranca una sesión nueva del agente y no recuerda lo ya hablado.
 pub async fn turn_context(
     pool: &Pool,
+    config: &Config,
     mission: &Mission,
     user_text: Option<&str>,
     fresh: bool,
@@ -1150,8 +1224,9 @@ pub async fn turn_context(
         f if f.is_empty() => String::new(),
         f => format!("\n\n[FLOW PROFILES]\n{f}"),
     };
+    let team = crate::services::team::team_block(pool, config).await?;
     Ok(format!(
-        "{CONTEXT_OPEN}\n[APP CONTEXT]\n{ctx}{missions}{channel}{memory}{earlier}{flow}\n\n[STATUS]\n{status}\n{CONTEXT_CLOSE}"
+        "{CONTEXT_OPEN}\n[APP CONTEXT]\n{ctx}{missions}{channel}{memory}{earlier}{flow}{team}\n\n[STATUS]\n{status}\n{CONTEXT_CLOSE}"
     ))
 }
 
@@ -1834,7 +1909,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "app_api",
-            "description": "Call any endpoint of the fluke app's local API as the user, exactly like the UI does. Returns the HTTP status and the JSON response (responses are wrapped as {success, data, message}). Destructive calls (DELETE, archive, merge, approve, stop, send...) are not executed: the app asks the user to confirm and answers needs_confirmation with a token for confirm_action.",
+            "description": "Call any endpoint of the fluke app's local API as the user, exactly like the UI does. Returns the HTTP status and the JSON response (responses are wrapped as {success, data, message}). Destructive calls (DELETE, archive, merge, approve, stop, send...) and creating a profile are not executed: the app asks the user to confirm and answers needs_confirmation with a token for confirm_action.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2186,6 +2261,9 @@ mod confirmations {
         if *method == reqwest::Method::DELETE {
             return true;
         }
+        if super::creates_profile(method, path) {
+            return true;
+        }
         let path = path.split('?').next().unwrap_or(path).to_lowercase();
         path.split(['/', '-', '_'])
             .any(|part| DANGEROUS.contains(&part))
@@ -2237,6 +2315,99 @@ mod confirmations {
             _ => Err("no pending action with that token (the user cancelled it or it expired)"),
         }
     }
+}
+
+/// `POST /api/workers`: suma un integrante al equipo, así que lo confirma el
+/// usuario aunque se pueda deshacer.
+fn creates_profile(method: &reqwest::Method, path: &str) -> bool {
+    let path = path.split('?').next().unwrap_or(path).trim_end_matches('/');
+    *method == reqwest::Method::POST && path == "/api/workers"
+}
+
+/// `PATCH /api/workers/{id}` que toca el agente o el modelo: cambia con qué
+/// corre un perfil, así que lo confirma el usuario. Un PATCH de nombre, soul o
+/// flujo no entra.
+fn changes_agent_or_model(method: &reqwest::Method, path: &str, body: Option<&Value>) -> bool {
+    let path = path.split('?').next().unwrap_or(path).trim_end_matches('/');
+    let Some(id) = path.strip_prefix("/api/workers/") else {
+        return false;
+    };
+    *method == reqwest::Method::PATCH
+        && Uuid::parse_str(id).is_ok()
+        && body.is_some_and(|b| b.get("executor").is_some() || b.get("model").is_some())
+}
+
+/// Texto de la confirmación de un cambio de agente o modelo, sacado del body
+/// y del perfil actual. El segundo valor es `true` cuando el body cambia de
+/// agente sin dar modelo: el modelo anterior es de otro agente y no sirve, así
+/// que la llamada lo vuelve al por defecto (y la confirmación lo dice).
+fn worker_change_summary(
+    name: &str,
+    current_executor: Option<&str>,
+    current_model: Option<&str>,
+    body: &Value,
+) -> (String, bool) {
+    let shown = |v: Option<&str>, default: &'static str| v.unwrap_or(default).to_string();
+    let requested = |key: &str| {
+        body.get(key).map(|v| {
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+    };
+    let mut parts = Vec::new();
+    let mut reset_model = false;
+    let mut new_model = None;
+    let current_model = current_model.map(str::to_string);
+    if let Some(model) = requested("model") {
+        new_model = Some(model);
+    }
+    if let Some(executor) = requested("executor") {
+        let cur = shown(current_executor, "agente por defecto");
+        let new = shown(executor.as_deref(), "agente por defecto");
+        if executor.as_deref() != current_executor {
+            parts.push(format!("agente {cur} -> {new}"));
+            if new_model.is_none() && current_model.is_some() {
+                reset_model = true;
+                parts.push(format!(
+                    "modelo {} -> modelo por defecto (ese modelo es del agente anterior)",
+                    current_model.as_deref().unwrap_or_default()
+                ));
+            }
+        }
+    }
+    if let Some(model) = new_model {
+        parts.push(format!(
+            "modelo {} -> {}",
+            shown(current_model.as_deref(), "modelo por defecto"),
+            shown(model.as_deref(), "modelo por defecto")
+        ));
+    }
+    if parts.is_empty() {
+        parts.push("sin cambios de agente ni de modelo".to_string());
+    }
+    (
+        format!("cambiar el perfil {name}: {}", parts.join(", ")),
+        reset_model,
+    )
+}
+
+/// Texto de la confirmación de un perfil nuevo, sacado del body: el usuario
+/// ve lo que se va a crear, no lo que el modelo dice que crea.
+fn new_profile_summary(body: Option<&Value>) -> String {
+    let field = |key: &str| {
+        body.and_then(|b| b.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    format!(
+        "crear el perfil {} ({}, {})",
+        field("name").unwrap_or("sin nombre"),
+        field("role").unwrap_or("developer"),
+        field("model").unwrap_or("modelo por defecto"),
+    )
 }
 
 /// La misión cuyo brief aprueba la llamada (`POST /api/missions/{id}/approve`).
@@ -2632,7 +2803,9 @@ pub async fn call_tool(
         "app_api" => {
             let args = &resolve_names(pool, args).await?;
             let (method, path) = api_call(args)?;
-            if !confirmations::is_dangerous(&method, &path) {
+            if !confirmations::is_dangerous(&method, &path)
+                && !changes_agent_or_model(&method, &path, args.get("body"))
+            {
                 return app_api(args).await;
             }
             let label = action_label(&method, &path);
@@ -2652,8 +2825,40 @@ pub async fn call_tool(
                     .filter(|t| !t.is_empty()),
                 None => None,
             };
-            let summary = approve_summary(summary, target_title.as_deref(), &label);
-            let token = confirmations::hold(id, args.clone());
+            let mut held_args = args.clone();
+            let summary = if creates_profile(&method, &path) {
+                new_profile_summary(args.get("body"))
+            } else if changes_agent_or_model(&method, &path, args.get("body")) {
+                let body = args.get("body").cloned().unwrap_or(Value::Null);
+                let worker_id = path
+                    .split('?')
+                    .next()
+                    .and_then(|p| p.rsplit('/').next())
+                    .and_then(|s| Uuid::parse_str(s).ok());
+                let existing = match worker_id {
+                    Some(wid) => Worker::find_by_id(pool, wid).await.map_err(db_err)?,
+                    None => None,
+                };
+                let name = existing.as_ref().map_or("desconocido", |w| w.name.as_str());
+                let executor = existing
+                    .as_ref()
+                    .and_then(|w| w.executor.map(|e| e.to_string()));
+                let (summary, reset_model) = worker_change_summary(
+                    name,
+                    executor.as_deref(),
+                    existing.as_ref().and_then(|w| w.model.as_deref()),
+                    &body,
+                );
+                if reset_model && let Some(b) = held_args.get_mut("body").and_then(Value::as_object_mut)
+                {
+                    // An empty model clears the override in PATCH /api/workers.
+                    b.insert("model".into(), Value::String(String::new()));
+                }
+                summary
+            } else {
+                approve_summary(summary, target_title.as_deref(), &label)
+            };
+            let token = confirmations::hold(id, held_args);
             Mission::set_pending_questions(
                 pool,
                 id,
@@ -3270,7 +3475,7 @@ mod tests {
             .unwrap();
         let m = Mission::find_by_id(&pool, m.id).await.unwrap().unwrap();
 
-        let ctx = turn_context(&pool, &m, None, false).await.unwrap();
+        let ctx = turn_context(&pool, &Config::default(), &m, None, false).await.unwrap();
         assert!(ctx.contains("[APP CONTEXT]\nSelected repo: Api\n"), "{ctx}");
         assert!(ctx.contains(&format!("(id {}, repo Web, ", m.id)), "{ctx}");
     }
@@ -3635,12 +3840,12 @@ mod tests {
         turn(&pool, other_session, 1, "completed", "o", 90_000, ("a", Some("b"))).await;
         assert!(!guard_needs_fresh_start(&pool, other.id, "o").await.unwrap());
 
-        let ctx = turn_context(&pool, &guard, None, true).await.unwrap();
+        let ctx = turn_context(&pool, &Config::default(), &guard, None, true).await.unwrap();
         assert!(
             ctx.contains("repeat them):\n- you: El PR 355 está listo.\n- user: ¿y el 342?\n- you: Sobra.\n"),
             "{ctx}"
         );
-        let ctx = turn_context(&pool, &guard, None, false).await.unwrap();
+        let ctx = turn_context(&pool, &Config::default(), &guard, None, false).await.unwrap();
         assert!(!ctx.contains("[EARLIER]"), "{ctx}");
     }
 
@@ -3761,6 +3966,42 @@ mod tests {
         assert!(!confirmations::is_dangerous(&Method::GET, "/api/workers/x/archive"));
         assert!(!confirmations::is_dangerous(&Method::POST, "/api/workers/x/tasks"));
         assert!(!confirmations::is_dangerous(&Method::PATCH, "/api/workers/x"));
+        // Changing the agent or the model of a profile is the user's call; a
+        // rename, a new soul or a flow change is not.
+        let wid = "/api/workers/6f1b3b0e-7c1d-4c25-9a37-3d3f9a0a8b11";
+        assert!(changes_agent_or_model(&Method::PATCH, wid, Some(&json!({"model": "opus"}))));
+        assert!(changes_agent_or_model(&Method::PATCH, wid, Some(&json!({"executor": "CODEX"}))));
+        assert!(changes_agent_or_model(&Method::PATCH, wid, Some(&json!({"executor": null}))));
+        assert!(!changes_agent_or_model(&Method::PATCH, wid, Some(&json!({"name": "X", "soul": "y"}))));
+        assert!(!changes_agent_or_model(&Method::PATCH, wid, None));
+        assert!(!changes_agent_or_model(&Method::POST, wid, Some(&json!({"model": "opus"}))));
+        assert!(!changes_agent_or_model(&Method::PATCH, "/api/workers/x", Some(&json!({"model": "opus"}))));
+        let (text, reset) = worker_change_summary(
+            "Frontend Jr", Some("CLAUDE_CODE"), Some("haiku"), &json!({"model": "sonnet"}),
+        );
+        assert_eq!(text, "cambiar el perfil Frontend Jr: modelo haiku -> sonnet");
+        assert!(!reset);
+        let (text, reset) = worker_change_summary(
+            "Dev", Some("CLAUDE_CODE"), Some("opus"), &json!({"executor": "CODEX"}),
+        );
+        assert!(text.contains("agente CLAUDE_CODE -> CODEX"), "{text}");
+        assert!(text.contains("modelo opus -> modelo por defecto"), "{text}");
+        assert!(reset);
+        let (text, reset) = worker_change_summary(
+            "Dev", None, None, &json!({"executor": "CODEX", "model": "gpt-5"}),
+        );
+        assert!(text.contains("agente agente por defecto -> CODEX"), "{text}");
+        assert!(text.contains("modelo modelo por defecto -> gpt-5"), "{text}");
+        assert!(!reset);
+        // A new member of the team is the user's call.
+        assert!(confirmations::is_dangerous(&Method::POST, "/api/workers"));
+        assert!(confirmations::is_dangerous(&Method::POST, "/api/workers/?x=1"));
+        assert_eq!(
+            new_profile_summary(Some(&json!({
+                "name": "Frontend Jr", "role": "developer", "model": "haiku"
+            }))),
+            "crear el perfil Frontend Jr (developer, haiku)"
+        );
 
         let mission = Uuid::new_v4();
         let token = confirmations::hold(mission, json!({"method": "DELETE", "path": "/api/workers/x"}));

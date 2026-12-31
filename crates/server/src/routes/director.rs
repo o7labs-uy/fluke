@@ -360,7 +360,13 @@ async fn approve_brief(
         &CreateWorkerTask {
             repo_id,
             title: d.mission.title.chars().take(80).collect(),
-            prompt: director::analyst_request_prompt(&d, version, &closed_designs, &flow),
+            prompt: director::analyst_request_prompt(
+                &d,
+                version,
+                &closed_designs,
+                &flow,
+                deployment.config().read().await.team_priority,
+            ),
             source: SOURCE_MISSION.to_string(),
             ..Default::default()
         },

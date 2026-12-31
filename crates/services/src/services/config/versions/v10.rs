@@ -66,6 +66,20 @@ fn default_savings_fee_rate() -> f64 {
     0.10
 }
 
+/// What Fluke and the Analyst optimise when they pick the profile, agent and
+/// model of the team.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamPriority {
+    /// Cheaper models whenever the task allows it.
+    Costs,
+    /// The strongest models, whatever they cost.
+    Quality,
+    /// A mix: simple work to the cheap profile, hard work to the strong one.
+    #[default]
+    Balanced,
+}
+
 fn default_pr_delete_branch_after_merge() -> bool {
     true
 }
@@ -89,6 +103,12 @@ fn deserialize_pr_merge_method<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<PrMergeMethod, D::Error> {
     value_or_default(deserializer, PrMergeMethod::default)
+}
+
+fn deserialize_team_priority<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<TeamPriority, D::Error> {
+    value_or_default(deserializer, TeamPriority::default)
 }
 
 fn deserialize_pr_delete_branch_after_merge<'de, D: Deserializer<'de>>(
@@ -170,6 +190,10 @@ pub struct Config {
         deserialize_with = "deserialize_pr_delete_branch_after_merge"
     )]
     pub pr_delete_branch_after_merge: bool,
+    /// Priority of the team (costs / quality / balanced) for Fluke's proposals
+    /// and the Analyst's choice of implementer.
+    #[serde(default, deserialize_with = "deserialize_team_priority")]
+    pub team_priority: TeamPriority,
 }
 
 impl Config {
@@ -205,6 +229,7 @@ impl Config {
             default_savings_fee_rate: default_savings_fee_rate(),
             pr_merge_method: PrMergeMethod::default(),
             pr_delete_branch_after_merge: default_pr_delete_branch_after_merge(),
+            team_priority: TeamPriority::default(),
         }
     }
 
@@ -286,6 +311,7 @@ impl Default for Config {
             default_savings_fee_rate: default_savings_fee_rate(),
             pr_merge_method: PrMergeMethod::default(),
             pr_delete_branch_after_merge: default_pr_delete_branch_after_merge(),
+            team_priority: TeamPriority::default(),
         }
     }
 }
@@ -341,6 +367,40 @@ mod tests {
         let migrated = Config::from(raw);
         assert_eq!(migrated.pr_merge_method, PrMergeMethod::Merge);
         assert!(migrated.pr_delete_branch_after_merge);
+    }
+
+    #[test]
+    fn team_priority_defaults_to_balanced_and_round_trips() {
+        assert_eq!(Config::default().team_priority, TeamPriority::Balanced);
+
+        // A saved v10 config.json without the field.
+        let mut raw: serde_json::Value = serde_json::to_value(Config::default()).unwrap();
+        raw.as_object_mut().unwrap().remove("team_priority");
+        let loaded = Config::from(raw.to_string());
+        assert_eq!(loaded.config_version, "v10");
+        assert_eq!(loaded.team_priority, TeamPriority::Balanced);
+
+        // Migrated from v9.
+        let raw = serde_json::to_string(&v9::Config::default()).unwrap();
+        assert_eq!(Config::from(raw).team_priority, TeamPriority::Balanced);
+
+        let raw = serde_json::to_string(&Config {
+            team_priority: TeamPriority::Costs,
+            ..Config::default()
+        })
+        .unwrap();
+        assert!(raw.contains(r#""team_priority":"costs""#));
+        assert_eq!(Config::from(raw).team_priority, TeamPriority::Costs);
+
+        // An unknown value falls back without discarding the rest.
+        let mut raw: serde_json::Value = serde_json::to_value(Config::default()).unwrap();
+        raw.as_object_mut()
+            .unwrap()
+            .insert("team_priority".into(), "speed".into());
+        assert_eq!(
+            Config::from(raw.to_string()).team_priority,
+            TeamPriority::Balanced
+        );
     }
 
     #[test]

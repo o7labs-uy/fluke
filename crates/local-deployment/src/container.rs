@@ -2029,6 +2029,7 @@ impl ContainerService for LocalContainerService {
                         utils::plan_mcp::DIRECTOR_CONTEXT_ENV,
                         services::services::director::turn_context(
                             &self.db.pool,
+                            &*self.config.read().await,
                             &mission,
                             user_text,
                             fresh,

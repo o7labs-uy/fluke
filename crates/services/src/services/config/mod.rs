@@ -40,6 +40,7 @@ pub type GitHubConfig = versions::v10::GitHubConfig;
 pub type UiLanguage = versions::v10::UiLanguage;
 pub type ShowcaseState = versions::v10::ShowcaseState;
 pub type SendMessageShortcut = versions::v10::SendMessageShortcut;
+pub type TeamPriority = versions::v10::TeamPriority;
 
 /// Will always return config, trying old schemas or eventually returning default
 pub async fn load_config_from_file(config_path: &PathBuf) -> Config {

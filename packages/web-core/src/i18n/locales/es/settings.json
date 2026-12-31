@@ -259,6 +259,19 @@
           }
         }
       },
+      "team": {
+        "title": "Equipo",
+        "description": "Cómo eligen Fluke y el Analyst los perfiles, agentes y modelos.",
+        "priority": {
+          "label": "Prioridad del equipo",
+          "helper": "Qué optimiza Fluke al proponer la cuadrilla (perfil, agente y modelo) y qué favorece el Analyst al elegir quién implementa cada issue. Fluke nunca crea un perfil ni cambia un agente o modelo sin tu confirmación.",
+          "options": {
+            "costs": "Priorizar costos",
+            "quality": "Priorizar calidad",
+            "balanced": "Balanceado"
+          }
+        }
+      },
       "notifications": {
         "title": "Notificaciones",
         "description": "Controla cuándo y cómo recibes notificaciones.",

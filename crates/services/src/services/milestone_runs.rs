@@ -9,7 +9,8 @@
 //!
 //! Design issues (#756) carry the `kind:design` label and go to a profile
 //! with the designer role, never to a developer. Without an active designer
-//! the run waits (`designer:<n>`) instead of falling back.
+//! (or developer) the run waits (`designer:<n>` / `developer:<n>`) instead of
+//! falling back.
 //!
 //! `decide` is the pure part (tested below); `advance_run` applies it.
 
@@ -60,9 +61,9 @@ pub fn dispatch_role(design: bool) -> &'static str {
     }
 }
 
-/// Why the run waits when a design issue has no designer to go to.
-pub fn no_designer_reason(number: i64) -> String {
-    format!("designer:{number}")
+/// Why the run waits when an issue has no active profile to go to.
+pub fn no_profile_reason(role: &str, number: i64) -> String {
+    format!("{role}:{number}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +93,8 @@ pub enum Step {
     Paused { wave: i64 },
     /// Work on `wave`: dispatch `dispatch`; `waiting` explains why the run
     /// is stopped when nothing can move (`decision:<n>` / `failed:<n>`;
-    /// `advance_run` adds `designer:<n>`, see `waiting_after_dispatch`).
+    /// `advance_run` adds `designer:<n>` / `developer:<n>`, see
+    /// `waiting_after_dispatch`).
     Work {
         wave: i64,
         dispatch: Vec<i64>,
@@ -145,8 +147,8 @@ pub fn decide(issues: &[IssueInfo], previous_wave: Option<i64>, step_mode: bool)
     }
 }
 
-/// Why the run waits once `advance_run` went through `dispatch`. A design
-/// issue left without a designer (`no_designer`) stops the run only when
+/// Why the run waits once `advance_run` went through `dispatch`. An issue
+/// left without a profile to take it (`no_profile`) stops the run only when
 /// nothing else moves in the wave: nothing was just dispatched and no task
 /// of the wave is running. Same contract as `decision:` / `failed:`.
 pub fn waiting_after_dispatch(
@@ -154,7 +156,7 @@ pub fn waiting_after_dispatch(
     wave: i64,
     waiting: Option<String>,
     dispatched_any: bool,
-    no_designer: Option<i64>,
+    no_profile: Option<String>,
 ) -> Option<String> {
     if waiting.is_some() {
         return waiting;
@@ -165,7 +167,7 @@ pub fn waiting_after_dispatch(
     if dispatched_any || active {
         return None;
     }
-    no_designer.map(no_designer_reason)
+    no_profile
 }
 
 #[derive(Deserialize)]
@@ -289,7 +291,7 @@ pub async fn advance_run(
             waiting,
         } => {
             let mut kicked = Vec::new();
-            let mut no_designer = None;
+            let mut no_profile = None;
             for number in dispatch {
                 let Some(issue) = by_number.get(&number) else {
                     continue;
@@ -377,8 +379,8 @@ pub async fn advance_run(
                 };
                 let Some(worker_id) = worker_id else {
                     warn!(milestone = %run.milestone, issue = number, role, "Milestone run: no active profile to dispatch to");
-                    if design && no_designer.is_none() {
-                        no_designer = Some(number);
+                    if no_profile.is_none() {
+                        no_profile = Some(no_profile_reason(role, number));
                     }
                     continue;
                 };
@@ -409,7 +411,7 @@ pub async fn advance_run(
                 kicked.push(worker_id);
             }
             let waiting =
-                waiting_after_dispatch(&issues, wave, waiting, !kicked.is_empty(), no_designer);
+                waiting_after_dispatch(&issues, wave, waiting, !kicked.is_empty(), no_profile);
             let status = if waiting.is_some() {
                 milestone_run::STATUS_WAITING
             } else {
@@ -561,7 +563,8 @@ mod tests {
         assert!(!is_design_issue(&labels(&["design"])));
         assert_eq!(dispatch_role(true), worker::ROLE_DESIGNER);
         assert_eq!(dispatch_role(false), worker::ROLE_DEVELOPER);
-        assert_eq!(no_designer_reason(9), "designer:9");
+        assert_eq!(no_profile_reason(dispatch_role(true), 9), "designer:9");
+        assert_eq!(no_profile_reason(dispatch_role(false), 9), "developer:9");
     }
 
     #[test]
@@ -572,30 +575,54 @@ mod tests {
         running.task = TaskState::Active;
         // Developers just dispatched or still running: the run keeps going.
         assert_eq!(
-            waiting_after_dispatch(&[design.clone(), issue(2, 0)], 0, None, true, Some(1)),
+            waiting_after_dispatch(
+                &[design.clone(), issue(2, 0)],
+                0,
+                None,
+                true,
+                Some("designer:1".into())
+            ),
             None
         );
         assert_eq!(
-            waiting_after_dispatch(&[design.clone(), running], 0, None, false, Some(1)),
+            waiting_after_dispatch(
+                &[design.clone(), running],
+                0,
+                None,
+                false,
+                Some("designer:1".into())
+            ),
             None
         );
         // Only the design issue is left: the run waits on it.
         let mut merged = issue(2, 0);
         merged.task = TaskState::Done;
         assert_eq!(
-            waiting_after_dispatch(&[design.clone(), merged], 0, None, false, Some(1)),
+            waiting_after_dispatch(
+                &[design.clone(), merged],
+                0,
+                None,
+                false,
+                Some("designer:1".into())
+            ),
             Some("designer:1".into())
         );
         // A task running in another wave does not count.
         let mut other = issue(3, 1);
         other.task = TaskState::Active;
         assert_eq!(
-            waiting_after_dispatch(&[design, other], 0, None, false, Some(1)),
+            waiting_after_dispatch(&[design, other], 0, None, false, Some("designer:1".into())),
             Some("designer:1".into())
         );
         // `decide`'s own reason wins; no design issue left, no reason.
         assert_eq!(
-            waiting_after_dispatch(&[], 0, Some("failed:4".into()), false, Some(1)),
+            waiting_after_dispatch(
+                &[],
+                0,
+                Some("failed:4".into()),
+                false,
+                Some("designer:1".into())
+            ),
             Some("failed:4".into())
         );
         assert_eq!(waiting_after_dispatch(&[], 0, None, false, None), None);
