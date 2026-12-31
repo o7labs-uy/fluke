@@ -985,6 +985,8 @@
         "waitingDecisionDetail": "sur #{{n}}",
         "waitingDesignerTitle": "Arrêté : aucun Designer actif",
         "waitingDesignerDetail": "#{{n}} est une issue de design ; activez un Designer pour continuer",
+        "waitingDeveloperTitle": "Arrêté : aucun Developer actif",
+        "waitingDeveloperDetail": "#{{n}} n'a personne pour la prendre ; créez ou activez un Developer pour continuer",
         "waitingTitle": "Arrêté",
         "failedDetail": "#{{n}} a échoué ; réassignez-la ou fermez-la pour continuer",
         "pausedTitle": "En pause",

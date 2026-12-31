@@ -981,6 +981,8 @@
         "waitingDecisionDetail": "#{{n}}",
         "waitingDesignerTitle": "중지됨: 활성 Designer 없음",
         "waitingDesignerDetail": "#{{n}}은 디자인 이슈입니다. 계속하려면 Designer를 활성화하세요",
+        "waitingDeveloperTitle": "중지됨: 활성 Developer가 없습니다",
+        "waitingDeveloperDetail": "#{{n}}을(를) 맡을 프로필이 없습니다. Developer를 만들거나 활성화하세요",
         "waitingTitle": "중지됨",
         "failedDetail": "#{{n}} 실패. 재배정하거나 닫아야 계속됩니다",
         "pausedTitle": "일시 정지됨",

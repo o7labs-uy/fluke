@@ -448,6 +448,13 @@ export function BandStatus({ band, run }: { band: Band; run?: MilestoneRun }) {
         'text-warning'
       );
     }
+    if (kind === 'developer') {
+      return line(
+        t('issues.plan.status.waitingDeveloperTitle'),
+        t('issues.plan.status.waitingDeveloperDetail', { n: num }),
+        'text-warning'
+      );
+    }
     return kind === 'failed'
       ? line(
           t('issues.plan.status.waitingTitle'),

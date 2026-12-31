@@ -981,6 +981,8 @@
         "waitingDecisionDetail": "#{{n}}",
         "waitingDesignerTitle": "已停止：沒有啟用的 Designer",
         "waitingDesignerDetail": "#{{n}} 是設計 issue；啟用 Designer 後繼續",
+        "waitingDeveloperTitle": "已停止：沒有啟用的 Developer",
+        "waitingDeveloperDetail": "#{{n}} 無人處理；請建立或啟用一個 Developer 以繼續",
         "waitingTitle": "已停止",
         "failedDetail": "#{{n}} 失敗；重新分配或關閉後繼續",
         "pausedTitle": "已暫停",

@@ -1260,6 +1260,8 @@
         "waitingDecisionDetail": "en #{{n}}",
         "waitingDesignerTitle": "Detenido: no hay un Designer activo",
         "waitingDesignerDetail": "#{{n}} es un issue de diseño; activá un Designer para seguir",
+        "waitingDeveloperTitle": "Detenido: no hay un Developer activo",
+        "waitingDeveloperDetail": "#{{n}} no tiene quién lo tome; creá o activá un Developer para seguir",
         "waitingTitle": "Detenido",
         "failedDetail": "#{{n}} falló; reasignalo o cerralo para seguir",
         "pausedTitle": "En pausa",

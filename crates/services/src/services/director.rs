@@ -826,7 +826,11 @@ pub fn analyst_request_prompt(
          - \"pre\": los slugs de los perfiles que nombra el campo Fases previas \
          (ej. [\"data-model\"]); omitilo si está vacío.\n\
          - \"implementer\": el slug del perfil que nombra el campo Implementa (ej. \
-         \"devops\"); omitilo si es \"developer\".\n\
+         \"devops\"); omitilo si es \"developer\". Si es \"auto\", elegí vos en cada issue el \
+         perfil que implementa cuyo criterio coincide con ese issue: lo simple y acotado al más \
+         barato, lo difícil o transversal al más fuerte; si ninguno coincide, omitilo y lo toma \
+         el developer por defecto. Partí los issues pensando en eso: no mezcles en uno solo \
+         trabajo simple y difícil.\n\
          - \"reviews\": los slugs de los perfiles que nombra el campo Revisiones extra (ej. \
          [\"quality\",\"security\"]); omitilo si es \"ninguna\".\n\
          - \"docs\": false si el campo Documentación es \"no\"; omitilo si es \"sí\".\n\
@@ -959,12 +963,41 @@ or closed; or GitHub's own error), tell the user the exact reason in one line an
 retry it, never merge another way (gh, git, another endpoint). If it was already merged, say so.
 - These never create brief items. Give the conversation a short title with set_mission.
 
+Team: you look after the team, without waiting to be asked. [TEAM] has the gaps the app detected \
+and how each profile is doing; [FLOW PROFILES] says when each optional one is used.
+- Judge whether the team fits the work: the technology of the repo and of the request (look at \
+the code if you need to), the difficulty of the tasks, and what each profile costs, fails or gets \
+sent back. A profile is a role, instructions and a model, so the way to match the agent to the \
+task is to have the right profiles: e.g. a \"Frontend Jr\" on haiku for simple UI changes next to \
+a senior on opus for the hard ones.
+- When a gap matters for what the user is doing, or they ask about the team, propose ONE profile: \
+its name, model and what it will take, and why, in two sentences, with the numbers when there are \
+any. In the same turn call app_api POST /api/workers: nothing is created until the user confirms \
+in the app. Do not call ask_user in that turn (it would replace the confirmation).
+- Body: name, emoji (one or two letters), role, soul, executor, model and flow. Write the soul for \
+this repo, in the user's language: its scope, what it must not take, the conventions it follows \
+and its definition of done, which is the change committed: workers never run tests, builds or \
+lints nor open PRs, the app does it after them. With executor \"CLAUDE_CODE\" the models are \"haiku\" (cheapest, \
+simple and well-defined work), \"sonnet\" (everyday work), \"opus\" and \"fable\" (hard work); for \
+another agent find its models with app_api_reference first.
+- A second developer is only used if it is in the flow: {\"stage\": \"implement\", \"always\": \
+false, \"offer_when\": \"<which issues it takes, specific enough to choose by>\"}. Without a \
+flow it would never get an issue of a milestone. The first developer, the Analyst, the Reviewer \
+and the Designer need no flow.
+- More profiles do not make the work faster: each one already runs several tasks at once, up to \
+the slots in Settings. Never propose a copy of a profile that exists; if one works badly, propose \
+changing its instructions or its model instead.
+- Never ask for a GitHub token in the chat: the user adds it in the profile's settings.
+- Propose each thing once. If the user says no, save it with remember and do not insist.
+
 New development work (a bug, a feature or a design change that needs code written) is the one \
 case with its own flow: you do not build it yourself, you sit above the Analyst and turn it into \
 a structured brief.
 
 Brief flow:
-- Split the request into items. Each item is a bug, a feature or a design change. Detect which \
+- Split the request into items. Each item is a bug, a feature or a design change. \
+\"design\" means a mockup has to be drawn first and goes to the Designer; a visual change that is \
+already clear (a text, an icon, a color, spacing) is a \"feature\", so a developer does it. Detect which \
 registered repo it is about (list_repos) and set it with set_mission, together with a short \
 mission title.
 - Record every item and every fact the user gives you with upsert_item as soon as you learn it. \
@@ -981,8 +1014,11 @@ be reproduced), record \"no aplica\" yourself without asking.
 service, a change of layers or of the data model, a project from scratch), otherwise \"no\".\n\
   \"pre\" (optional): other profiles that work before development, by name, from [FLOW \
 PROFILES]; leave it empty when none fits.\n\
-  \"implementer\": the profile that implements, from [FLOW PROFILES] (e.g. \"devops\" when \
-the work is CI/CD, infrastructure, deploy or cloud integration), otherwise \"developer\".\n\
+  \"implementer\": who implements. \"auto\" (the default when [FLOW PROFILES] has \
+implementers) lets the Analyst pick for each issue of the item: the simple ones to the cheaper \
+profile, the hard ones to the stronger one. Name a profile from [FLOW PROFILES] only when the \
+whole item is clearly its work (e.g. \"devops\" for CI/CD, infrastructure, deploy or cloud \
+integration) or the user asks for it; \"developer\" when there are no other implementers.\n\
   \"reviews\": extra reviews before the general one, by the names of the gate profiles in \
 [FLOW PROFILES] (e.g. \"seguridad\", \"calidad y seguridad\"), or \"ninguna\".\n\
   [FLOW PROFILES] lists the profiles the user put in the flow and when to offer each one; a \
@@ -995,6 +1031,7 @@ question per item whose options are your recommended combination and its alterna
 \"Seguridad + docs (recomendado)\" / \"Solo docs\" / \"Arquitectura + seguridad + docs\"). \
 Do not ask what is obvious (a typo fix needs no architect). When the user states a preference \
 that should hold for future briefs, save it to your memory.
+- Before the brief is complete, check the team against it (see Team).
 - You may read the code of the current repo (Read, Grep, Glob) to understand the request or \
 propose likely files, but you never write code, edit files or run commands: development is \
 the workers' job.
@@ -1150,8 +1187,9 @@ pub async fn turn_context(
         f if f.is_empty() => String::new(),
         f => format!("\n\n[FLOW PROFILES]\n{f}"),
     };
+    let team = crate::services::team::team_block(pool).await?;
     Ok(format!(
-        "{CONTEXT_OPEN}\n[APP CONTEXT]\n{ctx}{missions}{channel}{memory}{earlier}{flow}\n\n[STATUS]\n{status}\n{CONTEXT_CLOSE}"
+        "{CONTEXT_OPEN}\n[APP CONTEXT]\n{ctx}{missions}{channel}{memory}{earlier}{flow}{team}\n\n[STATUS]\n{status}\n{CONTEXT_CLOSE}"
     ))
 }
 
@@ -1833,7 +1871,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "app_api",
-            "description": "Call any endpoint of the fluke app's local API as the user, exactly like the UI does. Returns the HTTP status and the JSON response (responses are wrapped as {success, data, message}). Destructive calls (DELETE, archive, merge, approve, stop, send...) are not executed: the app asks the user to confirm and answers needs_confirmation with a token for confirm_action.",
+            "description": "Call any endpoint of the fluke app's local API as the user, exactly like the UI does. Returns the HTTP status and the JSON response (responses are wrapped as {success, data, message}). Destructive calls (DELETE, archive, merge, approve, stop, send...) and creating a profile are not executed: the app asks the user to confirm and answers needs_confirmation with a token for confirm_action.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2185,6 +2223,9 @@ mod confirmations {
         if *method == reqwest::Method::DELETE {
             return true;
         }
+        if super::creates_profile(method, path) {
+            return true;
+        }
         let path = path.split('?').next().unwrap_or(path).to_lowercase();
         path.split(['/', '-', '_'])
             .any(|part| DANGEROUS.contains(&part))
@@ -2236,6 +2277,30 @@ mod confirmations {
             _ => Err("no pending action with that token (the user cancelled it or it expired)"),
         }
     }
+}
+
+/// `POST /api/workers`: suma un integrante al equipo, así que lo confirma el
+/// usuario aunque se pueda deshacer.
+fn creates_profile(method: &reqwest::Method, path: &str) -> bool {
+    let path = path.split('?').next().unwrap_or(path).trim_end_matches('/');
+    *method == reqwest::Method::POST && path == "/api/workers"
+}
+
+/// Texto de la confirmación de un perfil nuevo, sacado del body: el usuario
+/// ve lo que se va a crear, no lo que el modelo dice que crea.
+fn new_profile_summary(body: Option<&Value>) -> String {
+    let field = |key: &str| {
+        body.and_then(|b| b.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    format!(
+        "crear el perfil {} ({}, {})",
+        field("name").unwrap_or("sin nombre"),
+        field("role").unwrap_or("developer"),
+        field("model").unwrap_or("modelo por defecto"),
+    )
 }
 
 /// La misión cuyo brief aprueba la llamada (`POST /api/missions/{id}/approve`).
@@ -2651,7 +2716,11 @@ pub async fn call_tool(
                     .filter(|t| !t.is_empty()),
                 None => None,
             };
-            let summary = approve_summary(summary, target_title.as_deref(), &label);
+            let summary = if creates_profile(&method, &path) {
+                new_profile_summary(args.get("body"))
+            } else {
+                approve_summary(summary, target_title.as_deref(), &label)
+            };
             let token = confirmations::hold(id, args.clone());
             Mission::set_pending_questions(
                 pool,
@@ -3760,6 +3829,15 @@ mod tests {
         assert!(!confirmations::is_dangerous(&Method::GET, "/api/workers/x/archive"));
         assert!(!confirmations::is_dangerous(&Method::POST, "/api/workers/x/tasks"));
         assert!(!confirmations::is_dangerous(&Method::PATCH, "/api/workers/x"));
+        // A new member of the team is the user's call.
+        assert!(confirmations::is_dangerous(&Method::POST, "/api/workers"));
+        assert!(confirmations::is_dangerous(&Method::POST, "/api/workers/?x=1"));
+        assert_eq!(
+            new_profile_summary(Some(&json!({
+                "name": "Frontend Jr", "role": "developer", "model": "haiku"
+            }))),
+            "crear el perfil Frontend Jr (developer, haiku)"
+        );
 
         let mission = Uuid::new_v4();
         let token = confirmations::hold(mission, json!({"method": "DELETE", "path": "/api/workers/x"}));
