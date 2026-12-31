@@ -1,8 +1,10 @@
 import { useTranslation } from 'react-i18next';
+import { Loader2 } from 'lucide-react';
 import type { MilestoneRun } from 'shared/types';
 import { cn } from '@/shared/lib/utils';
 import type { RepoIssue } from '@/features/issues/types';
 import type { MilestoneBand as Band } from '@/features/issues/lib/milestonePlan';
+import type { RunActionKind } from '@/features/issues/lib/runActivity';
 import type { DecisionContext } from './DecisionDrawer';
 import { BandStatus, decisionContext, playTone } from './MilestoneBand';
 import { SEGMENT } from './CollapsedSummary';
@@ -30,6 +32,7 @@ export interface CompactMilestoneRowProps {
   onPlay?: () => void;
   onPause?: () => void;
   busy?: boolean;
+  pending?: RunActionKind;
   onDecide?: (issue: RepoIssue, context: DecisionContext) => void;
 }
 
@@ -41,6 +44,7 @@ export function CompactMilestoneRow({
   onPlay,
   onPause,
   busy,
+  pending,
   onDecide,
 }: CompactMilestoneRowProps) {
   const { t } = useTranslation('common');
@@ -83,13 +87,21 @@ export function CompactMilestoneRow({
           playTone(band, run)
         )}
       >
-        <svg viewBox="0 0 16 16" className="size-2.5 fill-current" aria-hidden>
-          {runActive ? (
-            <path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" />
-          ) : (
-            <path d="M4 2.5v11l9-5.5z" />
-          )}
-        </svg>
+        {pending ? (
+          <Loader2 className="size-3 animate-spin" aria-hidden />
+        ) : (
+          <svg
+            viewBox="0 0 16 16"
+            className="size-2.5 fill-current"
+            aria-hidden
+          >
+            {runActive ? (
+              <path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" />
+            ) : (
+              <path d="M4 2.5v11l9-5.5z" />
+            )}
+          </svg>
+        )}
       </button>
       <button
         type="button"
@@ -106,7 +118,7 @@ export function CompactMilestoneRow({
         </span>
         <MilestoneTagChips tags={actions.tags} max={2} />
         <span className="min-w-0 truncate text-xs text-low">
-          — <BandStatus band={band} run={run} />
+          — <BandStatus band={band} run={run} pending={pending} />
         </span>
       </button>
       <div className="flex items-center gap-2.5">

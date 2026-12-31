@@ -228,7 +228,11 @@ export function ProposalMessage({ detail }: { detail: MissionDetail }) {
           onClick={run}
           className="rounded-full border border-md-primary px-2.5 py-[3px] text-xs text-md-primary hover:bg-md-primary/10 disabled:opacity-50"
         >
-          {t('director.proposal.runNow')}
+          {t(
+            pending
+              ? 'issues.plan.pending.starting'
+              : 'director.proposal.runNow'
+          )}
         </button>
       </div>
     </div>

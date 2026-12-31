@@ -202,7 +202,7 @@ export function OnboardingSignInPage() {
     });
     switch (destination.kind) {
       case 'workspaces':
-        appNavigation.goToWorkspaces({ replace: true });
+        appNavigation.goToIssues(undefined, { replace: true });
         return;
       case 'project':
         appNavigation.goToProject(destination.projectId, { replace: true });

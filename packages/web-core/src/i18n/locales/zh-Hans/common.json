@@ -967,6 +967,16 @@
       "collapseAll": "全部折叠",
       "expandAll": "全部展开",
       "runAll": "全部运行",
+      "pending": {
+        "starting": "正在启动…",
+        "pausing": "正在暂停…",
+        "resetting": "正在重置…"
+      },
+      "failed": {
+        "starting": "无法运行 {{milestone}}：{{error}}",
+        "pausing": "无法暂停 {{milestone}}：{{error}}",
+        "resetting": "无法重置 {{milestone}}：{{error}}"
+      },
       "play": "运行里程碑",
       "collapse": "折叠里程碑",
       "wave": "波次 {{n}}",

@@ -967,6 +967,16 @@
       "collapseAll": "全部摺疊",
       "expandAll": "全部展開",
       "runAll": "全部執行",
+      "pending": {
+        "starting": "正在啟動…",
+        "pausing": "正在暫停…",
+        "resetting": "正在重設…"
+      },
+      "failed": {
+        "starting": "無法執行 {{milestone}}：{{error}}",
+        "pausing": "無法暫停 {{milestone}}：{{error}}",
+        "resetting": "無法重設 {{milestone}}：{{error}}"
+      },
       "play": "執行里程碑",
       "collapse": "摺疊里程碑",
       "wave": "波次 {{n}}",

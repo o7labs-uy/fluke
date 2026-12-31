@@ -1,12 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { IssueBlocker } from 'shared/types';
 import { useTranslation } from 'react-i18next';
+import { Loader2 } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 import type { RepoIssue } from '@/features/issues/types';
 import type {
   BandCardState,
   MilestoneBand as Band,
 } from '@/features/issues/lib/milestonePlan';
+import type { RunActionKind } from '@/features/issues/lib/runActivity';
 import type { WorkerTask } from '@/features/sprint/types';
 import type { MilestoneRun } from 'shared/types';
 import { instanceLabel } from '@/features/workers/model/instance';
@@ -46,6 +48,8 @@ export interface MilestoneBandProps {
   onPause?: () => void;
   onReset?: () => void;
   busy?: boolean;
+  /** Play, pause or reset the server has not confirmed yet. */
+  pending?: RunActionKind;
   /** Issues that need a person (#694), by number. */
   blockers?: ReadonlyMap<number, IssueBlocker>;
   onUnstick?: (issue: RepoIssue) => void;
@@ -137,6 +141,7 @@ export function MilestoneBand({
   onPause,
   onReset,
   busy,
+  pending,
   blockers,
   onUnstick,
   actions,
@@ -245,11 +250,15 @@ export function MilestoneBand({
             playTone(band, run)
           )}
         >
-          <PlayIcon
-            kind={
-              runActive ? 'pause' : run?.status === 'done' ? 'done' : 'play'
-            }
-          />
+          {pending ? (
+            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+          ) : (
+            <PlayIcon
+              kind={
+                runActive ? 'pause' : run?.status === 'done' ? 'done' : 'play'
+              }
+            />
+          )}
         </button>
         <div className="grid min-w-0 flex-[1_1_260px] gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -262,7 +271,7 @@ export function MilestoneBand({
             {actions && <MilestoneTagChips tags={actions.tags} max={3} />}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-normal">
-            <BandStatus band={band} run={run} />
+            <BandStatus band={band} run={run} pending={pending} />
           </div>
         </div>
         <div className="grid w-40 flex-none gap-1">
@@ -426,8 +435,23 @@ export function decisionContext(band: Band, issue: RepoIssue): DecisionContext {
   };
 }
 
-export function BandStatus({ band, run }: { band: Band; run?: MilestoneRun }) {
+export function BandStatus({
+  band,
+  run,
+  pending,
+}: {
+  band: Band;
+  run?: MilestoneRun;
+  pending?: RunActionKind;
+}) {
   const { t } = useTranslation('common');
+  if (pending) {
+    return (
+      <b role="status" className="font-medium text-md-primary">
+        {t(`issues.plan.pending.${pending}`)}
+      </b>
+    );
+  }
   const line = (title: string, detail: string, tone: string) => (
     <>
       <b className={cn('font-medium', tone)}>{title}</b>

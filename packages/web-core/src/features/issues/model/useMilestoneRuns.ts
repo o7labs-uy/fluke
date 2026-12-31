@@ -1,10 +1,22 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { MilestoneRun } from 'shared/types';
 import { milestoneRunsApi } from '@/shared/lib/api';
 import { workersKeys } from '@/features/workers/model/workersKeys';
 import { repoIssuesKeys } from './repoIssuesKeys';
+import {
+  runActivity,
+  type RunAction,
+  type RunActionKind,
+  type RunActivity,
+} from '../lib/runActivity';
 
 /**
  * Milestone runs of a repo (fluke v2, #666). Polled every 10 s while the
@@ -26,16 +38,58 @@ export function useMilestoneRuns(repoId: string | undefined) {
   });
 }
 
+const runActionsKey = (repoId: string | undefined) => [
+  'milestone-run-action',
+  repoId,
+];
+
+/**
+ * Play, pause and reset of a repo while the server answers, whichever
+ * component sent them: play takes seconds, since it launches the first agents.
+ */
+export function useMilestoneRunActivity(
+  repoId: string | undefined
+): RunActivity {
+  const actions = useMutationState({
+    filters: {
+      mutationKey: runActionsKey(repoId),
+      // An idle one was just created: it has no variables yet.
+      predicate: (m) => m.state.status !== 'idle',
+    },
+    select: ({ options, state }): RunAction => {
+      const v = state.variables as
+        | string
+        | { milestone: string }
+        | { milestones: string[] };
+      return {
+        kind: options.mutationKey?.[2] as RunActionKind,
+        milestones:
+          typeof v === 'string'
+            ? [v]
+            : 'milestones' in v
+              ? v.milestones
+              : [v.milestone],
+        status: state.status,
+        error: state.error?.message,
+        submittedAt: state.submittedAt,
+      };
+    },
+  });
+  return useMemo(() => runActivity(actions), [actions]);
+}
+
 export function useMilestoneRunActions(repoId: string | undefined) {
   const queryClient = useQueryClient();
+  const actionKey = (kind: RunActionKind) => [...runActionsKey(repoId), kind];
   const refresh = () => {
     if (!repoId) return;
-    void queryClient.invalidateQueries({
-      queryKey: milestoneRunsKeys.byRepo(repoId),
-    });
     void queryClient.invalidateQueries({ queryKey: workersKeys.all });
     void queryClient.invalidateQueries({
       queryKey: repoIssuesKeys.byRepo(repoId),
+    });
+    // Awaited: the action stays pending until its result is on screen.
+    return queryClient.invalidateQueries({
+      queryKey: milestoneRunsKeys.byRepo(repoId),
     });
   };
   const need = () => {
@@ -45,21 +99,25 @@ export function useMilestoneRunActions(repoId: string | undefined) {
 
   return {
     play: useMutation({
+      mutationKey: actionKey('starting'),
       mutationFn: (v: { milestone: string; stepMode: boolean }) =>
         milestoneRunsApi.play(need(), v.milestone, v.stepMode),
       onSettled: refresh,
     }),
     playAll: useMutation({
+      mutationKey: actionKey('starting'),
       mutationFn: (v: { milestones: string[]; stepMode: boolean }) =>
         milestoneRunsApi.playAll(need(), v.milestones, v.stepMode),
       onSettled: refresh,
     }),
     pause: useMutation({
+      mutationKey: actionKey('pausing'),
       mutationFn: (milestone: string) =>
         milestoneRunsApi.pause(need(), milestone),
       onSettled: refresh,
     }),
     reset: useMutation({
+      mutationKey: actionKey('resetting'),
       mutationFn: (milestone: string) =>
         milestoneRunsApi.reset(need(), milestone),
       onSettled: refresh,

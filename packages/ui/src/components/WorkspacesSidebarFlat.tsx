@@ -1,21 +1,25 @@
-import type { ReactNode } from 'react';
-import { useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
-import { cn } from '../lib/cn';
-import { reviewGate, reviewGateLabel, type ReviewGate } from '../lib/reviewGate';
-import { InputField } from './InputField';
-import { MaterialIcon } from './MaterialIcon';
+import type { ReactNode } from "react";
+import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import { cn } from "../lib/cn";
+import {
+  reviewGate,
+  reviewGateLabel,
+  type ReviewGate,
+} from "../lib/reviewGate";
+import { InputField } from "./InputField";
+import { MaterialIcon } from "./MaterialIcon";
 import {
   CollapsibleSectionHeader,
   type SectionAction,
-} from './CollapsibleSectionHeader';
-import { ResizableSidebarSection } from './ResizableSidebarSection';
-import { SidebarSectionsMenu, useHiddenSections } from './SidebarSectionsMenu';
-import type { AppBarHostStatus } from './AppBar';
+} from "./CollapsibleSectionHeader";
+import { ResizableSidebarSection } from "./ResizableSidebarSection";
+import { SidebarSectionsMenu, useHiddenSections } from "./SidebarSectionsMenu";
+import type { AppBarHostStatus } from "./AppBar";
 import type {
   WorkspacesSidebarWorkspace,
   WorkspacesSidebarPersistKeys,
-} from './WorkspacesSidebar';
+} from "./WorkspacesSidebar";
 
 // SHELL-SPEC R9/R10/R12: flat workspaces sidebar — dense 22px rows grouped in
 // Needs Attention / Running / Idle / Archived sections. Replaces the
@@ -44,7 +48,10 @@ export interface WorkspacesSidebarFlatProps {
   onOpenRemoteHostSettings?: () => void;
 }
 
-function needsAttention(ws: WorkspacesSidebarWorkspace) {
+/** The "Needs attention" section, also the count on the rail. */
+export function needsAttention(ws: WorkspacesSidebarWorkspace) {
+  // A failed task has its own section.
+  if (ws.hasFailedTask) return false;
   // Precedence: pending approval > stalled > in review / approved > idle. A
   // task waiting for reviewer feedback or already approved does not "need
   // you" — a reviewer will unblock it, or the merge is imminent — but an
@@ -55,18 +62,18 @@ function needsAttention(ws: WorkspacesSidebarWorkspace) {
   // the author addressed the changes with no review round left to verify.
   if (ws.hasTaskInReview) {
     const gate = rowReviewGate(ws);
-    return gate === 'escalated' || gate === 'addressed';
+    return gate === "escalated" || gate === "addressed";
   }
   if (ws.hasTaskApproved) return false;
   return !!ws.hasUnseenActivity && !ws.isRunning;
 }
 
 function timeAgo(iso?: string): string {
-  if (!iso) return '';
+  if (!iso) return "";
   const ms = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return '';
+  if (!Number.isFinite(ms) || ms < 0) return "";
   const m = Math.floor(ms / 60000);
-  if (m < 1) return 'now';
+  if (m < 1) return "now";
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h`;
@@ -77,46 +84,46 @@ function timeAgo(iso?: string): string {
 
 function attentionReason(
   ws: WorkspacesSidebarWorkspace,
-  t: (key: string, options?: Record<string, unknown>) => string
+  t: (key: string, options?: Record<string, unknown>) => string,
 ): string {
   if (ws.hasPendingApproval)
-    return t('common:workspaces.rowMeta.review', { defaultValue: 'review' });
-  if (ws.latestProcessStatus === 'failed')
-    return t('common:workspaces.rowMeta.failed', { defaultValue: 'failed' });
+    return t("common:workspaces.rowMeta.review", { defaultValue: "review" });
+  if (ws.latestProcessStatus === "failed")
+    return t("common:workspaces.rowMeta.failed", { defaultValue: "failed" });
   if (ws.hasStalledTask)
-    return t('common:workspaces.rowMeta.stalled', { defaultValue: 'stalled' });
-  if (ws.hasTaskInReview && rowReviewGate(ws) === 'escalated')
-    return t('common:workspaces.rowMeta.roundsExhausted', {
-      defaultValue: 'rounds exhausted',
+    return t("common:workspaces.rowMeta.stalled", { defaultValue: "stalled" });
+  if (ws.hasTaskInReview && rowReviewGate(ws) === "escalated")
+    return t("common:workspaces.rowMeta.roundsExhausted", {
+      defaultValue: "rounds exhausted",
     });
-  if (ws.hasTaskInReview && rowReviewGate(ws) === 'addressed')
-    return t('common:workspaces.rowMeta.changesAddressed', {
-      defaultValue: 'changes addressed',
+  if (ws.hasTaskInReview && rowReviewGate(ws) === "addressed")
+    return t("common:workspaces.rowMeta.changesAddressed", {
+      defaultValue: "changes addressed",
     });
-  return t('common:workspaces.rowMeta.activity', { defaultValue: 'activity' });
+  return t("common:workspaces.rowMeta.activity", { defaultValue: "activity" });
 }
 
 type RowVariant =
-  | 'attention'
-  | 'review'
-  | 'approved'
-  | 'running'
-  | 'idle'
-  | 'failed'
-  | 'archived';
+  | "attention"
+  | "review"
+  | "approved"
+  | "running"
+  | "idle"
+  | "failed"
+  | "archived";
 
 function rowDotClass(variant: RowVariant, ws: WorkspacesSidebarWorkspace) {
-  if (variant === 'running') return 'bg-brand-on-surface animate-pulse';
-  if (variant === 'failed') return 'bg-error';
-  if (variant === 'attention')
-    return ws.latestProcessStatus === 'failed' ? 'bg-error' : 'bg-warning';
+  if (variant === "running") return "bg-brand-on-surface animate-pulse";
+  if (variant === "failed") return "bg-error";
+  if (variant === "attention")
+    return ws.latestProcessStatus === "failed" ? "bg-error" : "bg-warning";
   // A review row whose author is running a fix pulses like a running row.
-  if (variant === 'review') {
-    return ws.isRunning ? 'bg-info animate-pulse' : 'bg-info';
+  if (variant === "review") {
+    return ws.isRunning ? "bg-info animate-pulse" : "bg-info";
   }
-  if (variant === 'approved') return 'bg-success';
-  if (variant === 'archived') return 'bg-border-strong opacity-50';
-  return 'bg-border-strong';
+  if (variant === "approved") return "bg-success";
+  if (variant === "archived") return "bg-border-strong opacity-50";
+  return "bg-border-strong";
 }
 
 function rowReviewGate(ws: WorkspacesSidebarWorkspace): ReviewGate {
@@ -133,47 +140,47 @@ function rowReviewGate(ws: WorkspacesSidebarWorkspace): ReviewGate {
 // a tone; the plain "in review" keeps the row's default low contrast.
 function rowMetaToneClass(
   variant: RowVariant,
-  ws: WorkspacesSidebarWorkspace
+  ws: WorkspacesSidebarWorkspace,
 ): string {
-  if (variant !== 'review') return 'text-low';
+  if (variant !== "review") return "text-low";
   const gate = rowReviewGate(ws);
-  if (gate === 'waiting_ci' || gate === 'changes_requested') {
-    return 'text-warning';
+  if (gate === "waiting_ci" || gate === "changes_requested") {
+    return "text-warning";
   }
-  if (gate === 'ci_failing') return 'text-error';
-  if (gate === 'reviewing' || gate === 'queued' || gate === 'author_fixing') {
-    return 'text-info';
+  if (gate === "ci_failing") return "text-error";
+  if (gate === "reviewing" || gate === "queued" || gate === "author_fixing") {
+    return "text-info";
   }
-  return 'text-low';
+  return "text-low";
 }
 
 function rowMeta(
   variant: RowVariant,
   ws: WorkspacesSidebarWorkspace,
-  t: (key: string, options?: Record<string, unknown>) => string
+  t: (key: string, options?: Record<string, unknown>) => string,
 ): string {
-  if (variant === 'attention') return attentionReason(ws, t);
-  if (variant === 'review') {
+  if (variant === "attention") return attentionReason(ws, t);
+  if (variant === "review") {
     const gate = rowReviewGate(ws);
-    if (gate === 'awaiting') {
-      return t('common:workspaces.rowMeta.awaitingReview', {
-        defaultValue: 'awaiting review',
+    if (gate === "awaiting") {
+      return t("common:workspaces.rowMeta.awaitingReview", {
+        defaultValue: "awaiting review",
       });
     }
     return reviewGateLabel(gate, t).toLowerCase();
   }
-  if (variant === 'approved') {
-    return t('common:workspaces.rowMeta.approved', {
-      defaultValue: 'approved',
+  if (variant === "approved") {
+    return t("common:workspaces.rowMeta.approved", {
+      defaultValue: "approved",
     });
   }
-  if (variant === 'running') {
+  if (variant === "running") {
     const elapsed = timeAgo(ws.latestProcessStartedAt);
-    return [ws.workerName, elapsed].filter(Boolean).join(' · ');
+    return [ws.workerName, elapsed].filter(Boolean).join(" · ");
   }
-  if (variant === 'failed') {
+  if (variant === "failed") {
     const elapsed = timeAgo(ws.latestProcessCompletedAt);
-    return [ws.workerName, elapsed].filter(Boolean).join(' · ');
+    return [ws.workerName, elapsed].filter(Boolean).join(" · ");
   }
   return timeAgo(ws.latestProcessCompletedAt);
 }
@@ -197,29 +204,29 @@ function WorkspaceRow({
     <div
       className={cn(
         // VSCode-style inset rows: side gutter + rounded hover/selection
-        'group relative flex items-center gap-2 h-[22px] mx-1.5 pl-4 pr-2 rounded-[4px]',
+        "group relative flex items-center gap-2 h-[22px] mx-1.5 pl-4 pr-2 rounded-[4px]",
         isSelected
-          ? 'bg-sel before:absolute before:left-0 before:top-0.5 before:bottom-0.5 before:w-[2px] before:rounded-full before:bg-brand-on-surface'
-          : 'hover:bg-secondary'
+          ? "bg-sel before:absolute before:left-0 before:top-0.5 before:bottom-0.5 before:w-[2px] before:rounded-full before:bg-brand-on-surface"
+          : "hover:bg-secondary",
       )}
     >
       <button
         type="button"
         onClick={onSelect}
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-2 text-left text-sm cursor-pointer',
-          'focus:outline-none focus-visible:ring-1 focus-visible:ring-brand',
+          "flex min-w-0 flex-1 items-center gap-2 text-left text-sm cursor-pointer",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-brand",
           isSelected
-            ? 'text-high'
-            : variant === 'archived'
-              ? 'text-low'
-              : 'text-normal'
+            ? "text-high"
+            : variant === "archived"
+              ? "text-low"
+              : "text-normal",
         )}
       >
         <span
           className={cn(
-            'h-[7px] w-[7px] flex-none rounded-full',
-            rowDotClass(variant, workspace)
+            "h-[7px] w-[7px] flex-none rounded-full",
+            rowDotClass(variant, workspace),
           )}
           aria-hidden
         />
@@ -227,8 +234,8 @@ function WorkspaceRow({
         {meta && (
           <span
             className={cn(
-              'ml-auto flex-none font-mono text-[11px]',
-              rowMetaToneClass(variant, workspace)
+              "ml-auto flex-none font-mono text-[11px]",
+              rowMetaToneClass(variant, workspace),
             )}
           >
             {meta}
@@ -326,7 +333,7 @@ export function WorkspacesSidebarFlat({
     // section pulls from both lists; those rows are removed from Archived to
     // avoid duplicates.
     const failed = [...workspaces, ...archivedWorkspaces].filter(
-      (ws) => ws.hasFailedTask
+      (ws) => ws.hasFailedTask,
     );
     const live = workspaces.filter((ws) => !ws.hasFailedTask);
     const attention = live.filter(needsAttention);
@@ -339,7 +346,7 @@ export function WorkspacesSidebarFlat({
     const remainingAfterApproved = rest.filter((ws) => !ws.hasTaskApproved);
     const review = remainingAfterApproved.filter((ws) => ws.hasTaskInReview);
     const remaining = remainingAfterApproved.filter(
-      (ws) => !ws.hasTaskInReview
+      (ws) => !ws.hasTaskInReview,
     );
     return {
       attention,
@@ -353,22 +360,22 @@ export function WorkspacesSidebarFlat({
   }, [workspaces, archivedWorkspaces]);
 
   // VSCode "Views and More Actions": show/hide sections from the title ⋯
-  const [hiddenSections, toggleSection] = useHiddenSections('workspaces');
+  const [hiddenSections, toggleSection] = useHiddenSections("workspaces");
   const sectionLabels = {
-    attention: t('common:workspaces.scopes.attention', {
-      defaultValue: 'Needs attention',
+    attention: t("common:workspaces.scopes.attention", {
+      defaultValue: "Needs attention",
     }),
-    approved: t('common:workspaces.scopes.approved', {
-      defaultValue: 'Approved',
+    approved: t("common:workspaces.scopes.approved", {
+      defaultValue: "Approved",
     }),
-    review: t('common:workspaces.scopes.review', {
-      defaultValue: 'In review',
+    review: t("common:workspaces.scopes.review", {
+      defaultValue: "In review",
     }),
-    running: t('common:workspaces.scopes.running', { defaultValue: 'Running' }),
-    idle: t('common:workspaces.scopes.idle', { defaultValue: 'Idle' }),
-    failed: t('common:workspaces.scopes.failed', { defaultValue: 'Failed' }),
-    archived: t('common:workspaces.archivedTitle', {
-      defaultValue: 'Archived',
+    running: t("common:workspaces.scopes.running", { defaultValue: "Running" }),
+    idle: t("common:workspaces.scopes.idle", { defaultValue: "Idle" }),
+    failed: t("common:workspaces.scopes.failed", { defaultValue: "Failed" }),
+    archived: t("common:workspaces.archivedTitle", {
+      defaultValue: "Archived",
     }),
   };
 
@@ -378,7 +385,7 @@ export function WorkspacesSidebarFlat({
     <div className="flex h-full w-full min-h-0 flex-col bg-md-surface-container-low">
       <div className="flex-none">
         <CollapsibleSectionHeader
-          title={t('common:workspaces.title', { defaultValue: 'Workspaces' })}
+          title={t("common:workspaces.title", { defaultValue: "Workspaces" })}
           collapsible={false}
           headerExtra={
             <SidebarSectionsMenu
@@ -401,10 +408,10 @@ export function WorkspacesSidebarFlat({
         >
           <span
             className={cn(
-              'h-2 w-2 flex-none rounded-full',
-              activeRemoteHost.status === 'online'
-                ? 'bg-success'
-                : 'bg-md-outline'
+              "h-2 w-2 flex-none rounded-full",
+              activeRemoteHost.status === "online"
+                ? "bg-success"
+                : "bg-md-outline",
             )}
             aria-hidden
           />
@@ -418,8 +425,8 @@ export function WorkspacesSidebarFlat({
             variant="search"
             value={searchQuery}
             onChange={onSearchChange}
-            placeholder={t('common:workspaces.searchPlaceholder', {
-              defaultValue: 'Search workspaces…',
+            placeholder={t("common:workspaces.searchPlaceholder", {
+              defaultValue: "Search workspaces…",
             })}
           />
         </div>
@@ -431,8 +438,8 @@ export function WorkspacesSidebarFlat({
           <Section
             persistKey="ws-flat-attention"
             alwaysShow
-            title={t('common:workspaces.scopes.attention', {
-              defaultValue: 'Needs attention',
+            title={t("common:workspaces.scopes.attention", {
+              defaultValue: "Needs attention",
             })}
             items={groups.attention}
             variant="attention"
@@ -444,8 +451,8 @@ export function WorkspacesSidebarFlat({
         {!hiddenSections.approved && (
           <Section
             persistKey="ws-flat-approved"
-            title={t('common:workspaces.scopes.approved', {
-              defaultValue: 'Approved',
+            title={t("common:workspaces.scopes.approved", {
+              defaultValue: "Approved",
             })}
             items={groups.approved}
             variant="approved"
@@ -457,8 +464,8 @@ export function WorkspacesSidebarFlat({
         {!hiddenSections.review && (
           <Section
             persistKey="ws-flat-review"
-            title={t('common:workspaces.scopes.review', {
-              defaultValue: 'In review',
+            title={t("common:workspaces.scopes.review", {
+              defaultValue: "In review",
             })}
             items={groups.review}
             variant="review"
@@ -471,8 +478,8 @@ export function WorkspacesSidebarFlat({
           <Section
             persistKey="ws-flat-running"
             alwaysShow
-            title={t('common:workspaces.scopes.running', {
-              defaultValue: 'Running',
+            title={t("common:workspaces.scopes.running", {
+              defaultValue: "Running",
             })}
             items={groups.running}
             variant="running"
@@ -485,7 +492,7 @@ export function WorkspacesSidebarFlat({
           <Section
             persistKey="ws-flat-idle"
             alwaysShow
-            title={t('common:workspaces.scopes.idle', { defaultValue: 'Idle' })}
+            title={t("common:workspaces.scopes.idle", { defaultValue: "Idle" })}
             items={groups.idle}
             variant="idle"
             selectedWorkspaceId={selectedWorkspaceId}
@@ -496,8 +503,8 @@ export function WorkspacesSidebarFlat({
         {!hiddenSections.failed && (
           <Section
             persistKey="ws-flat-failed"
-            title={t('common:workspaces.scopes.failed', {
-              defaultValue: 'Failed',
+            title={t("common:workspaces.scopes.failed", {
+              defaultValue: "Failed",
             })}
             items={groups.failed}
             variant="failed"
@@ -506,7 +513,7 @@ export function WorkspacesSidebarFlat({
             onOpenWorkspaceActions={onOpenWorkspaceActions}
             actions={
               onPurgeFailed && groups.failed.length > 0
-                ? [{ materialIcon: 'delete_sweep', onClick: onPurgeFailed }]
+                ? [{ materialIcon: "delete_sweep", onClick: onPurgeFailed }]
                 : undefined
             }
           />
@@ -514,8 +521,8 @@ export function WorkspacesSidebarFlat({
         {!hiddenSections.archived && (
           <Section
             persistKey="ws-flat-archived"
-            title={t('common:workspaces.archivedTitle', {
-              defaultValue: 'Archived',
+            title={t("common:workspaces.archivedTitle", {
+              defaultValue: "Archived",
             })}
             items={groups.archived}
             variant="archived"
@@ -526,7 +533,7 @@ export function WorkspacesSidebarFlat({
             alwaysShow
             actions={
               onPurgeArchived && groups.archived.length > 0
-                ? [{ materialIcon: 'delete_sweep', onClick: onPurgeArchived }]
+                ? [{ materialIcon: "delete_sweep", onClick: onPurgeArchived }]
                 : undefined
             }
           />
@@ -548,7 +555,7 @@ export function WorkspacesSidebarFlat({
             onClick={onLoadMore}
             className="mx-2 mt-1.5 flex h-[22px] items-center justify-center rounded-sm text-xs text-brand-on-surface hover:bg-secondary cursor-pointer w-[calc(100%-16px)]"
           >
-            {t('common:workspaces.loadMore', { defaultValue: 'Load more' })}
+            {t("common:workspaces.loadMore", { defaultValue: "Load more" })}
           </button>
         )}
       </div>

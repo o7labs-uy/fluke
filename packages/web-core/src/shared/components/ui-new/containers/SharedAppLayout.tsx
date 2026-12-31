@@ -3,6 +3,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from 'react';
 import { Outlet, useNavigate } from '@tanstack/react-router';
@@ -53,6 +54,7 @@ import { ShellSidebarProvider, ShellSidebarSlot } from '../shell/ShellSidebar';
 import { ShellAsideSlot, useShellAsideHasContent } from '../shell/ShellAside';
 import { ShellTerminalPanel } from '../shell/ShellTerminalPanel';
 import { DirectorRoot } from '@/features/director';
+import { useWorkspacesAttentionCount } from '@/features/workers/model/useWorkspacesAttentionCount';
 
 // Kept from the old WorkspacesLayout split so stored terminal heights migrate.
 const SHELL_TERMINAL_LAYOUT_ID = 'workspaces-bottom-layout';
@@ -74,6 +76,13 @@ const SHELL_SEPARATOR_ROW_CLASS =
 const SHELL_RAIL_SHADOW_CLASS =
   'pointer-events-none absolute inset-y-0 left-0 z-30 w-1.5 ' +
   'bg-[linear-gradient(to_right,rgba(0,0,0,0.05),rgba(0,0,0,0.02)_45%,transparent)]';
+
+/** Own component so the live count re-renders the rail, not the whole shell. */
+function RailWithAttention(props: ComponentProps<typeof AppBar>) {
+  return (
+    <AppBar {...props} workspacesBadgeCount={useWorkspacesAttentionCount()} />
+  );
+}
 
 /**
  * Optional full-width banner rendered as the first row above the navbar.
@@ -170,6 +179,8 @@ export function SharedAppLayout({ topBanner }: { topBanner?: ReactNode } = {}) {
       }
     } else {
       setWorkspacesSidebarMode('workspaces');
+      // The rail item opens the list, which lives in the sidebar.
+      setLeftSidebarVisible(true);
       void navigate({ to: '/workspaces' });
     }
   }, [
@@ -301,11 +312,7 @@ export function SharedAppLayout({ topBanner }: { topBanner?: ReactNode } = {}) {
                 resizable group gets a definite height to fill (min-h-0!). */}
               <div className="flex min-h-0 overflow-hidden">
                 {/* Desktop AppBar sidebar. */}
-                <AppBar
-                  // fluke v2 (#689): the workspace and the source control of
-                  // an issue live in its page (Código / Sesiones). Their
-                  // routes stay for direct links and the command bar.
-                  showWorkspacesButton={false}
+                <RailWithAttention
                   // Kanban hidden for now: adds nothing over Issues. The route
                   // stays for direct links and the command bar.
                   showSprintButton={false}

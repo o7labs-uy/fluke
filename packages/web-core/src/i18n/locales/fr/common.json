@@ -969,6 +969,16 @@
       "collapseAll": "Tout réduire",
       "expandAll": "Tout développer",
       "runAll": "Tout exécuter",
+      "pending": {
+        "starting": "Démarrage…",
+        "pausing": "Mise en pause…",
+        "resetting": "Réinitialisation…"
+      },
+      "failed": {
+        "starting": "Impossible d'exécuter {{milestone}} : {{error}}",
+        "pausing": "Impossible de mettre en pause {{milestone}} : {{error}}",
+        "resetting": "Impossible de réinitialiser {{milestone}} : {{error}}"
+      },
       "play": "Exécuter le jalon",
       "collapse": "Réduire le jalon",
       "wave": "Vague {{n}}",

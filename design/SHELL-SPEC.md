@@ -18,7 +18,8 @@ complements: design/UI-SPEC.md v3 (contrato visual — paleta, tipografía, dens
 
 > **Actualización fluke v2 (03-oct-2026).** Ver `FLUKE-V2-SPEC.md`. El rail cambió respecto de R6 y R34:
 >
-> - Workspaces y Source control salieron del rail (#689). Sus rutas siguen vigentes para los links directos y el command bar.
+> - Source control salió del rail (#689). Su ruta sigue vigente para los links directos y el command bar.
+> - Workspaces volvió al rail (31-dic-2026), debajo de Issues, con un badge con la cantidad que necesita atención.
 > - El badge de conflictos de R34 se quitó junto con el botón (#703).
 > - El workspace y el source control de un issue viven en su página (pestañas Código y Sesiones).
 > - Analyst Desk se eliminó (#701): todo pedido entra por Fluke.
@@ -248,7 +249,7 @@ main (default VSCode), **no** debajo de sidebar/aside.
 ### R41–R44 · Pila de navegación y flecha de back (#852)
 
 - **R41** **Primarias y secundarias**: son primarias las pantallas del rail
-  (Dashboard, Fluke, Issues, Perfiles, CI Pipelines) y Buscar/Notificaciones
+  (Dashboard, Fluke, Issues, Workspaces, Perfiles, CI Pipelines) y Buscar/Notificaciones
   del pie; son raíz y nunca muestran flecha. Son secundarias las que se
   alcanzan desde otra: issue, workspace (y su variante en host remoto),
   workspace en VS Code, Pilot report, Export, Source control y Kanban.

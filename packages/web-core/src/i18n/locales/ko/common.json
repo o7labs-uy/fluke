@@ -967,6 +967,16 @@
       "collapseAll": "모두 접기",
       "expandAll": "모두 펼치기",
       "runAll": "모두 실행",
+      "pending": {
+        "starting": "시작 중…",
+        "pausing": "일시 정지 중…",
+        "resetting": "초기화 중…"
+      },
+      "failed": {
+        "starting": "{{milestone}}을(를) 실행하지 못했습니다: {{error}}",
+        "pausing": "{{milestone}}을(를) 일시 정지하지 못했습니다: {{error}}",
+        "resetting": "{{milestone}}을(를) 초기화하지 못했습니다: {{error}}"
+      },
       "play": "마일스톤 실행",
       "collapse": "마일스톤 접기",
       "wave": "웨이브 {{n}}",

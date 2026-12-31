@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { Loader2 } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 import { useConcurrencyStatus } from '@/shared/hooks/useConcurrencyStatus';
 import { useIssueBlockers } from '@/features/issues/model/useIssueBlockers';
@@ -8,6 +9,7 @@ import {
 } from '@/features/issues/model/usePlanCollapseStore';
 import {
   useMilestoneRunActions,
+  useMilestoneRunActivity,
   usePlanStepModeStore,
 } from '@/features/issues/model/useMilestoneRuns';
 
@@ -70,6 +72,7 @@ export function PlanHeaderActions({ repoId }: { repoId?: string }) {
   const stepMode = usePlanStepModeStore((s) => s.stepMode);
   const setStepModePref = usePlanStepModeStore((s) => s.setStepMode);
   const actions = useMilestoneRunActions(repoId);
+  const { pending } = useMilestoneRunActivity(repoId);
   const onStepMode = (v: boolean) => {
     setStepModePref(v);
     if (repoId) actions.setStepMode.mutate(v);
@@ -115,13 +118,20 @@ export function PlanHeaderActions({ repoId }: { repoId?: string }) {
       </button>
       <button
         type="button"
-        disabled={!repoId || visible.length === 0 || actions.playAll.isPending}
+        disabled={!repoId || visible.length === 0 || pending.size > 0}
         onClick={() =>
           actions.playAll.mutate({ milestones: visible, stepMode })
         }
-        className="inline-flex h-8 items-center rounded-md border border-md-primary bg-md-primary px-3 text-[13px] font-medium text-md-on-primary hover:opacity-90 disabled:opacity-60"
+        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-md-primary bg-md-primary px-3 text-[13px] font-medium text-md-on-primary hover:opacity-90 disabled:opacity-60"
       >
-        {t('issues.plan.runAll')}
+        {actions.playAll.isPending && (
+          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+        )}
+        {t(
+          actions.playAll.isPending
+            ? 'issues.plan.pending.starting'
+            : 'issues.plan.runAll'
+        )}
       </button>
     </div>
   );
