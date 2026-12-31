@@ -12,6 +12,7 @@ import { usePlanCollapseStore } from '@/features/issues/model/usePlanCollapseSto
 import { useIssueBlockers } from '@/features/issues/model/useIssueBlockers';
 import {
   useMilestoneRunActions,
+  useMilestoneRunActivity,
   useMilestoneRuns,
   usePlanStepModeStore,
 } from '@/features/issues/model/useMilestoneRuns';
@@ -210,10 +211,8 @@ export function PlanView({
   const shown = [...sections.starred, ...sections.rest].map((b) => b.milestone);
   const actions = useMilestoneRunActions(repoId);
   const stepMode = usePlanStepModeStore((s) => s.stepMode);
-  const busy =
-    actions.play.isPending ||
-    actions.pause.isPending ||
-    actions.reset.isPending;
+  const { pending, failure } = useMilestoneRunActivity(repoId);
+  const [dismissedFailure, setDismissedFailure] = useState(0);
   const collapsed = usePlanCollapseStore((s) => s.collapsed);
   const toggle = usePlanCollapseStore((s) => s.toggle);
   const setVisible = usePlanCollapseStore((s) => s.setVisible);
@@ -313,12 +312,18 @@ export function PlanView({
 
   const renderBand = (band: (typeof plan.bands)[number]) => {
     const run = runs.find((r) => r.milestone === band.milestone);
+    const action = pending.get(band.milestone);
+    // "Ejecutar todas" also sends the ones already running or finished.
+    const unchanged =
+      action === 'starting' &&
+      (run?.status === 'running' || run?.status === 'done');
     const common = {
       run,
       onPlay: () =>
         actions.play.mutate({ milestone: band.milestone, stepMode }),
       onPause: () => actions.pause.mutate(band.milestone),
-      busy,
+      busy: !!action,
+      pending: unchanged ? undefined : action,
       onDecide,
       actions: actionsFor(band),
     };
@@ -400,6 +405,26 @@ export function PlanView({
           }}
         />
       </div>
+      {failure && failure.submittedAt !== dismissedFailure && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-md border border-md-error/60 px-3 py-2 text-[13px] text-md-error"
+        >
+          <span className="min-w-0 break-words">
+            {t(`issues.plan.failed.${failure.kind}`, {
+              milestone: failure.milestones.join(', '),
+              error: failure.error,
+            })}
+          </span>
+          <button
+            type="button"
+            onClick={() => setDismissedFailure(failure.submittedAt)}
+            className="text-xs font-medium text-normal hover:text-high"
+          >
+            {t('buttons.close')}
+          </button>
+        </div>
+      )}
       {plan.awaitingMerge.length > 0 && (
         <section className="grid gap-2.5 rounded-[10px] border border-success/60 px-4 py-3.5">
           <h3 className="m-0 flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-high">

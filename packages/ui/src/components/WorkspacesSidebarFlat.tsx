@@ -44,7 +44,10 @@ export interface WorkspacesSidebarFlatProps {
   onOpenRemoteHostSettings?: () => void;
 }
 
-function needsAttention(ws: WorkspacesSidebarWorkspace) {
+/** The "Needs attention" section, also the count on the rail. */
+export function needsAttention(ws: WorkspacesSidebarWorkspace) {
+  // A failed task has its own section.
+  if (ws.hasFailedTask) return false;
   // Precedence: pending approval > stalled > in review / approved > idle. A
   // task waiting for reviewer feedback or already approved does not "need
   // you" — a reviewer will unblock it, or the merge is imminent — but an

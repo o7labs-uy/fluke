@@ -1,34 +1,53 @@
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ShellSidebarPortal } from '@/shared/components/ui-new/shell/ShellSidebar';
 import { useUiPreferencesStore } from '@/shared/stores/useUiPreferencesStore';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
+import { usePageTitle } from '@/shared/hooks/usePageTitle';
+import { useIsMobile } from '@/shared/hooks/useIsMobile';
+import { WorkspacesSidebarContainer } from './WorkspacesSidebarContainer';
 
 /**
- * /workspaces with nothing selected. Workspaces are reached through their
- * issue (Sesiones), so a bare landing has nothing of its own to show: the
- * rail's Search item jumps to the first active workspace (it needs a
- * worktree), everything else goes to Issues.
+ * /workspaces with nothing selected: the list, opened from the rail. The
+ * rail's Search item jumps to the first active workspace instead (it needs a
+ * worktree); with none, there is nothing to search and it goes to Issues.
  */
 export function WorkspacesLanding() {
-  const workspacesSidebarMode = useUiPreferencesStore(
-    (s) => s.workspacesSidebarMode
+  const { t } = useTranslation('common');
+  usePageTitle(t('workspaces.title'));
+  const isMobile = useIsMobile();
+  const showList = useUiPreferencesStore(
+    (s) => s.workspacesSidebarMode === 'workspaces'
   );
   const { activeWorkspaces, isWorkspacesListLoading } = useWorkspaceContext();
   const appNavigation = useAppNavigation();
 
   useEffect(() => {
-    if (isWorkspacesListLoading) return;
-    if (workspacesSidebarMode === 'search' && activeWorkspaces.length > 0) {
+    if (showList || isWorkspacesListLoading) return;
+    if (activeWorkspaces.length > 0) {
       appNavigation.goToWorkspace(activeWorkspaces[0].id, { replace: true });
     } else {
       appNavigation.goToIssues(undefined, { replace: true });
     }
-  }, [
-    workspacesSidebarMode,
-    isWorkspacesListLoading,
-    activeWorkspaces,
-    appNavigation,
-  ]);
+  }, [showList, isWorkspacesListLoading, activeWorkspaces, appNavigation]);
 
-  return null;
+  if (!showList) return null;
+  if (isMobile) return <WorkspacesSidebarContainer />;
+  return (
+    <>
+      <ShellSidebarPortal>
+        <WorkspacesSidebarContainer />
+      </ShellSidebarPortal>
+      {!isWorkspacesListLoading && (
+        <p className="m-0 grid h-full place-items-center p-6 text-center text-sm text-normal">
+          {t(
+            activeWorkspaces.length > 0
+              ? 'workspaces.selectToStart'
+              : 'workspaces.noWorkspaces'
+          )}
+        </p>
+      )}
+    </>
+  );
 }

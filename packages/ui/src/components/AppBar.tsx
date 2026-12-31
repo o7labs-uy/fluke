@@ -52,6 +52,8 @@ interface AppBarProps {
   showWorkersButton?: boolean;
   showCiPipelinesButton?: boolean;
   isWorkspacesActive: boolean;
+  /** Workspaces that need attention. */
+  workspacesBadgeCount?: number;
   isEditorActive?: boolean;
   isSearchActive?: boolean;
   /** Nº of fleet branches stopped on conflicts (SHELL-SPEC R34 badge). */
@@ -180,6 +182,7 @@ export function AppBar({
   showWorkersButton = true,
   showCiPipelinesButton = true,
   isWorkspacesActive,
+  workspacesBadgeCount,
   isEditorActive = false,
   isSearchActive = false,
   isDashboardActive = false,
@@ -232,18 +235,6 @@ export function AppBar({
         onClick: onFlukeClick,
       });
     }
-    if (showWorkspacesButton) {
-      localItems.push({
-        key: 'local-workspaces',
-        kind: 'icon-button',
-        label: t('appBar.workspaces'),
-        // Distinct from Dashboard's LayoutGrid — both were near-identical
-        // rectangle grids (decisión Dani 29-jul).
-        lucideIcon: Boxes,
-        isActive: isWorkspacesActive,
-        onClick: onWorkspacesClick,
-      });
-    }
     if (showEditorButton && onEditorClick) {
       localItems.push({
         key: 'local-editor',
@@ -272,6 +263,19 @@ export function AppBar({
         lucideIcon: ListChecks,
         isActive: isIssuesActive,
         onClick: onIssuesClick,
+      });
+    }
+    if (showWorkspacesButton) {
+      localItems.push({
+        key: 'local-workspaces',
+        kind: 'icon-button',
+        label: t('appBar.workspaces'),
+        // Distinct from Dashboard's LayoutGrid — both were near-identical
+        // rectangle grids (decisión Dani 29-jul).
+        lucideIcon: Boxes,
+        isActive: isWorkspacesActive,
+        badgeCount: workspacesBadgeCount,
+        onClick: onWorkspacesClick,
       });
     }
     if (showCiPipelinesButton && onCiPipelinesClick) {
@@ -352,7 +356,11 @@ export function AppBar({
                 isActive: item.isActive,
                 className: item.className,
               })}
-              aria-label={item.label}
+              aria-label={
+                item.badgeCount
+                  ? `${item.label} (${item.badgeCount})`
+                  : item.label
+              }
             >
               {item.lucideIcon ? (
                 <item.lucideIcon size={22} strokeWidth={1.5} />

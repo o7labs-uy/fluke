@@ -1244,6 +1244,16 @@
       "collapseAll": "Colapsar todas",
       "expandAll": "Expandir todas",
       "runAll": "Ejecutar todas",
+      "pending": {
+        "starting": "Iniciando…",
+        "pausing": "Pausando…",
+        "resetting": "Reiniciando…"
+      },
+      "failed": {
+        "starting": "No se pudo ejecutar {{milestone}}: {{error}}",
+        "pausing": "No se pudo pausar {{milestone}}: {{error}}",
+        "resetting": "No se pudo reiniciar {{milestone}}: {{error}}"
+      },
       "play": "Ejecutar milestone",
       "collapse": "Colapsar milestone",
       "wave": "Wave {{n}}",

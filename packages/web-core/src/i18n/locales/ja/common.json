@@ -967,6 +967,16 @@
       "collapseAll": "すべて折りたたむ",
       "expandAll": "すべて展開",
       "runAll": "すべて実行",
+      "pending": {
+        "starting": "開始中…",
+        "pausing": "一時停止中…",
+        "resetting": "リセット中…"
+      },
+      "failed": {
+        "starting": "{{milestone}} を実行できませんでした: {{error}}",
+        "pausing": "{{milestone}} を一時停止できませんでした: {{error}}",
+        "resetting": "{{milestone}} をリセットできませんでした: {{error}}"
+      },
       "play": "マイルストーンを実行",
       "collapse": "マイルストーンを折りたたむ",
       "wave": "ウェーブ {{n}}",

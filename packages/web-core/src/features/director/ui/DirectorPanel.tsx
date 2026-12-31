@@ -91,7 +91,7 @@ export function FlukeHeader({
   const leavePage = (pinned: boolean) => {
     keepViewOnLeave = true;
     useDirectorStore.setState({ view: 'panel', pinned });
-    goBack(() => appNavigation.goToWorkspaces());
+    goBack(() => appNavigation.goToIssues());
   };
 
   return (
