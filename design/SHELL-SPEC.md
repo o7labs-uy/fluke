@@ -245,6 +245,36 @@ main (default VSCode), **no** debajo de sidebar/aside.
   decisión 27-jul). Cualquier PR que agregue esas vistas nativas contradice
   este spec.
 
+### R41–R44 · Pila de navegación y flecha de back (#852)
+
+- **R41** **Primarias y secundarias**: son primarias las pantallas del rail
+  (Dashboard, Fluke, Issues, Perfiles, CI Pipelines) y Buscar/Notificaciones
+  del pie; son raíz y nunca muestran flecha. Son secundarias las que se
+  alcanzan desde otra: issue, workspace (y su variante en host remoto),
+  workspace en VS Code, Pilot report, Export, Source control y Kanban.
+  Clasificación en `shared/lib/navigation/destinationKind.ts`.
+- **R42** **Qué guarda la pila** (`useNavigationStackStore`, memento/undo):
+  al ir a una secundaria se apila el llamador (path + search y un memento
+  opaco de `useNavigationMemento`: selección, scroll, pestaña local). Ir a una
+  primaria la vacía. Secundaria -> secundaria apila; cada pop baja un nivel.
+  `replace` no apila; no se duplica el llamador consecutivo; tope 20; se
+  persiste en `sessionStorage` (por pestaña) y tolera datos corruptos.
+  Cada entrada conserva su `hostId`; no se mezclan pilas entre hosts.
+- **R43** **Flecha**: la dibuja el shell en el navbar, a la izquierda de los
+  breadcrumbs, solo si el destino actual es secundario. Hace pop y restaura
+  la ruta y el memento. El botón Atrás del navegador sigue por historial y no
+  alimenta la pila.
+- **R44** **Sin llamador** (link directo, recarga sin pila, pop fallido): la
+  flecha va al padre de la sección: issue -> Issues (mismo `repo`);
+  workspace, Pilot report, Export, Source control, Kanban -> Dashboard;
+  VS Code -> su workspace.
+- **Alcance de #852**: la pila restaura siempre ruta + search (filtros y
+  agrupamiento en la URL). Ninguna pantalla consume todavía
+  `useNavigationMemento`: capturar y restaurar selección y scroll (Issues,
+  Dashboard, Source control, Kanban) es de los issues de la ola 1, que solo
+  deben registrar el hook. Sin hook registrado el memento queda vacío y la
+  vuelta funciona igual, solo con la ruta.
+
 ---
 
 ## ¿Frontend-only? — validación

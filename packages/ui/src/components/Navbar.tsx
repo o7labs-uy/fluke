@@ -228,6 +228,9 @@ export interface NavbarProps {
   onOpenCommandBar?: () => void;
   onNavigateToBoard?: (() => void) | null;
   onNavigateBack?: () => void;
+  /** Flecha de back del shell (#852); solo se pasa en pantallas secundarias. */
+  onBack?: () => void;
+  backLabel?: string;
   onReload?: () => void;
   onOpenDrawer?: () => void;
   isOnProjectSubRoute?: boolean;
@@ -258,6 +261,8 @@ export function Navbar({
   onOpenCommandBar,
   onNavigateToBoard,
   onNavigateBack,
+  onBack,
+  backLabel = 'Back',
   onReload,
   onOpenDrawer,
   isOnProjectSubRoute = false,
@@ -504,6 +509,17 @@ export function Navbar({
               item,
               `left-${isDivider(item) ? 'divider' : item.id}-${index}`
             )
+          )}
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={backLabel}
+              title={backLabel}
+              className="flex h-9 items-center justify-center px-1 text-md-on-surface-variant hover:text-md-on-surface active:scale-95 transition-all duration-200"
+            >
+              <MaterialIcon name="arrow_back" size="sm" />
+            </button>
           )}
           {leftSlot}
           {breadcrumbs && breadcrumbs.length > 0 ? (

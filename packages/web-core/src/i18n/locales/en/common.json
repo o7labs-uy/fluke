@@ -638,6 +638,7 @@
     "remoteAuthUnavailable": "Remote authentication is temporarily unavailable. Some remote features may not work until it recovers."
   },
   "navbar": {
+    "back": "Back",
     "theme": {
       "light": "Light theme",
       "dark": "Dark theme",

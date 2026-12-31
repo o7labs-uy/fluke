@@ -619,6 +619,7 @@
     "no": "No"
   },
   "navbar": {
+    "back": "Retour",
     "theme": {
       "light": "Thème clair",
       "dark": "Thème sombre",

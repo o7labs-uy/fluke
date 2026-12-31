@@ -35,6 +35,7 @@ import {
 } from '@/shared/stores/useUiPreferencesStore';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { useCurrentAppDestination } from '@/shared/hooks/useCurrentAppDestination';
+import { useNavigationBack } from '@/shared/hooks/useNavigationBack';
 import { useTerminal } from '@/shared/hooks/useTerminal';
 import { hasShellSidebar } from '@/shared/lib/routes/appNavigation';
 import { useShellAsideHasContent } from '@/shared/components/ui-new/shell/ShellAside';
@@ -129,6 +130,7 @@ export function NavbarContainer({
   const { remoteAuthDegraded } = useUserSystem();
   const appNavigation = useAppNavigation();
   const destination = useCurrentAppDestination();
+  const { canGoBack, goBack } = useNavigationBack();
   const [mobileActiveTab, setMobileActiveTab] = useMobileActiveTab();
 
   // Get action visibility context (includes all state for visibility/active/enabled)
@@ -320,8 +322,11 @@ export function NavbarContainer({
 
   // Mobile-specific callbacks
   const handleNavigateBack = useCallback(() => {
-    appNavigation.goToWorkspaces();
-  }, [appNavigation]);
+    goBack(() => appNavigation.goToWorkspaces());
+  }, [appNavigation, goBack]);
+
+  // #852: flecha de back del shell, solo en pantallas secundarias.
+  const handleBack = useCallback(() => goBack(), [goBack]);
 
   const syncErrors = useMemo(() => {
     const errors = syncErrorContext?.errors ? [...syncErrorContext.errors] : [];
@@ -350,6 +355,8 @@ export function NavbarContainer({
       syncErrors={syncErrors}
       mobileMode={mobileMode}
       onNavigateBack={handleNavigateBack}
+      onBack={canGoBack ? handleBack : undefined}
+      backLabel={t('navbar.back', { defaultValue: 'Back' })}
       onOpenDrawer={onOpenDrawer}
       mobileActiveTab={mobileActiveTab as MobileTabId}
       onMobileTabChange={(tab) => setMobileActiveTab(tab)}

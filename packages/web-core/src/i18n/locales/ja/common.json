@@ -619,6 +619,7 @@
     "no": "No"
   },
   "navbar": {
+    "back": "戻る",
     "theme": {
       "light": "ライトテーマ",
       "dark": "ダークテーマ",

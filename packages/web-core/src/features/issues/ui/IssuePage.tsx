@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearch } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { phaseKindLabel } from '@/features/issues/lib/phaseLabel';
+import { useNavigationBack } from '@/shared/hooks/useNavigationBack';
+import { useNavigationStackStore } from '@/shared/stores/useNavigationStackStore';
 import { MaterialIcon } from '@vibe/ui/components/MaterialIcon';
 import { cn } from '@/shared/lib/utils';
 import { usePageTitle } from '@/shared/hooks/usePageTitle';
@@ -52,6 +54,7 @@ const HOT_TAGS = new Set(['P0', 'P1', 'BUG']);
 export function IssuePage() {
   const { t } = useTranslation('common');
   const appNavigation = useAppNavigation();
+  const navBack = useNavigationBack();
   const { issueNumber: rawNumber } = useParams({ strict: false }) as {
     issueNumber?: string;
   };
@@ -111,7 +114,16 @@ export function IssuePage() {
     null;
   const sessionCount = plan?.phases.filter((p) => p.workspace_id).length ?? 0;
 
-  const goBack = () => appNavigation.goToIssues(repoId);
+  // Breadcrumb "Issues": pop si el llamador es Issues (conserva filtros); si
+  // no, a Issues directo (#852).
+  const goBack = () => {
+    const caller = useNavigationStackStore.getState().peek();
+    if (caller?.key === 'issues' || /^\/issues(\?|$)/.test(caller?.path ?? '')) {
+      navBack.goBack(() => appNavigation.goToIssues(repoId));
+    } else {
+      appNavigation.goToIssues(repoId);
+    }
+  };
   const blocker = plan?.blocker ?? null;
   const blockerKind = blocker ? blockerPhaseKind(blocker) : null;
   const blockerSince = blocker ? blockerAge(blocker.since) : null;
@@ -209,17 +221,6 @@ export function IssuePage() {
 
         <div className="flex-1 overflow-auto">
           <div className="mx-auto grid w-full max-w-[1240px] content-start gap-3.5 px-[18px] py-4">
-            <button
-              type="button"
-              onClick={() =>
-                window.history.length > 1 ? window.history.back() : goBack()
-              }
-              aria-label={t('commandBar.back')}
-              title={t('commandBar.back')}
-              className="-mb-1.5 grid size-8 place-items-center justify-self-start rounded-md text-normal hover:bg-md-surface-container-high hover:text-high"
-            >
-              <MaterialIcon name="arrow_back" size="base" />
-            </button>
             <div className="grid gap-1.5">
               <h1 className="m-0 text-lg font-semibold text-high [text-wrap:balance]">
                 #{issue.number} {issue.title}
