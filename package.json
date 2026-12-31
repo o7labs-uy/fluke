@@ -1,6 +1,6 @@
 {
   "name": "fluke",
-  "version": "1.0.0",
+  "version": "2.1.1",
   "private": true,
   "scripts": {
     "lint": "pnpm run local-web:lint && pnpm run ui:lint && pnpm run backend:lint && node scripts/check-unused-i18n-keys.mjs",

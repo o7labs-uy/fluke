@@ -31,6 +31,16 @@ fn main() {
         );
     }
 
+    // The app's version lives in the root package.json (scripts/bump-version.mjs).
+    let package_json = workspace_root.join("package.json");
+    println!("cargo:rerun-if-changed={}", package_json.display());
+    let version = fs::read_to_string(&package_json)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|json| json["version"].as_str().map(str::to_string))
+        .expect("version in the root package.json");
+    println!("cargo:rustc-env=FLUKE_VERSION={version}");
+
     // Create packages/local-web/dist directory if it doesn't exist
     let dist_path = Path::new("../../packages/local-web/dist");
     if !dist_path.exists() {

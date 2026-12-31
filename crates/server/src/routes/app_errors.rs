@@ -197,7 +197,7 @@ fn issue_body_raw(error: &AppErrorSummary, extra: &str, screen: &str) -> String 
         source = error.source,
         location = error.location.replace('`', "'"),
         screen = screen.replace('`', "'"),
-        version = utils::version::APP_VERSION,
+        version = crate::APP_VERSION,
         os = std::env::consts::OS,
     )
 }

@@ -34,6 +34,14 @@ El workflow `.github/workflows/factory-guards.yml` corre en cada PR contra `mdev
 
 Los marcadores son literales y case-sensitive; incluilos tal cual en el body del PR cuando la regeneración sea intencional. La lógica vive en `scripts/factory-guards.sh` y se puede correr localmente pasando `BASE_SHA`, `HEAD_SHA` y `PR_BODY` por ambiente.
 
+## Versión: un bump por PR
+
+Todo PR a `main` sube la versión de la app, que es el campo `version` del `package.json` raíz. Antes de abrirlo corré `node scripts/bump-version.mjs` (`minor` o `major` si corresponde) y commiteá el cambio. No edites el número a mano ni toques la versión de los `Cargo.toml`.
+
+- Si `main` avanzó y hay conflicto en esa línea: mergeá `main`, quedate con su versión y volvé a correr el script.
+- El check `Version bump` falla si falta. No aplica a PRs que solo tocan `docs/`, `design/` o los `.md` de la raíz.
+- Al mergear, `release-on-merge.yml` crea el tag `vX.Y.Z` y dispara los instaladores. Eso publica el update a las apps instaladas.
+
 ## Build, Test, and Development Commands
 - Install: `pnpm i`
 - Run dev (web app + backend with ports auto-assigned): `pnpm run dev`

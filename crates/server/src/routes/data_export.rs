@@ -171,7 +171,7 @@ async fn download_data_export(
 
     let asset_dir_path = asset_dir();
     let instance_id = utils::assets::instance_id().ok();
-    let app_version = env!("CARGO_PKG_VERSION").to_string();
+    let app_version = crate::APP_VERSION.to_string();
 
     let (bytes, warnings_count) = task::spawn_blocking(move || {
         // `snapshot` is moved into the blocking task and dropped there so
