@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText, Loader2 } from 'lucide-react';
 import { Switch } from '@vibe/ui/components/Switch';
@@ -10,8 +10,8 @@ import { useAutoIngestStore } from '@/features/sprint/model/useAutoIngestStore';
 import { useDashboardData } from '@/features/dashboard/model/useDashboardData';
 import { DEFAULT_HOURS_PER_TASK } from '@/features/dashboard/model/valueDefaults';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
-import { useNavigationMemento } from '@/shared/hooks/useNavigationMemento';
-import { maxScroll, restoreScroll } from '@/shared/lib/restoreScroll';
+import { usePendingMemento } from '@/shared/hooks/usePendingMemento';
+import { maxScroll } from '@/shared/lib/restoreScroll';
 import {
   DASHBOARD_MEMENTO_KEY,
   captureDashboardMemento,
@@ -61,30 +61,24 @@ export function DashboardPage() {
   const hoursPerTicket =
     config?.default_hours_saved_per_task ?? DEFAULT_HOURS_PER_TASK;
 
-  // #854 — scroll de la página al volver con la flecha de back.
+  // #854 â€” scroll de la pÃ¡gina al volver con la flecha de back.
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const pendingMemento = useRef<Record<string, unknown> | null>(null);
   const loaded = data.overview !== null;
-  useNavigationMemento({
+  usePendingMemento({
     key: DASHBOARD_MEMENTO_KEY,
     capture: () =>
       captureDashboardMemento({ scrollTop: scrollRef.current?.scrollTop ?? 0 }),
-    restore: (m) => {
-      pendingMemento.current = m;
+    ready: loaded,
+    resolve: (m) =>
+      resolveDashboardMemento(m, {
+        maxScrollTop: scrollRef.current ? maxScroll(scrollRef.current).top : 0,
+      }),
+    apply: (resolved, scrollTo) => {
+      if (scrollRef.current) {
+        scrollTo(scrollRef.current, { top: resolved.scrollTop });
+      }
     },
   });
-  useEffect(() => {
-    // Se aplica una sola vez, con los datos ya renderizados; si no cargan, se descarta.
-    const memento = pendingMemento.current;
-    if (!memento || !loaded || !scrollRef.current) return;
-    const el = scrollRef.current;
-    pendingMemento.current = null;
-    const resolved = resolveDashboardMemento(memento, {
-      maxScrollTop: maxScroll(el).top,
-    });
-    if (!resolved) return;
-    return restoreScroll(el, { top: memento.scrollTop as number });
-  }, [loaded]);
 
   return (
     <div className="flex h-full w-full flex-col bg-primary">

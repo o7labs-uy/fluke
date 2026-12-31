@@ -1,4 +1,4 @@
-// #854 — scroll del tablero Kanban. Los filtros ya viven en la URL, no se guardan.
+// #854 — scroll del tablero Kanban. Los filtros ya viven en la URL.
 import type { NavigationMemento } from '@/shared/hooks/useNavigationMemento';
 import { clampScroll } from '@/shared/lib/restoreScroll';
 
@@ -23,7 +23,10 @@ export function resolveSprintMemento(
   const left = memento.scrollLeft;
   if (typeof top !== 'number' && typeof left !== 'number') return null;
   return {
-    scrollTop: clampScroll(typeof top === 'number' ? top : 0, bounds.maxScrollTop),
+    scrollTop: clampScroll(
+      typeof top === 'number' ? top : 0,
+      bounds.maxScrollTop
+    ),
     scrollLeft: clampScroll(
       typeof left === 'number' ? left : 0,
       bounds.maxScrollLeft

@@ -21,7 +21,6 @@ const state = {
 const current = {
   repoId: 'repo-1',
   branchIds: ['branch-a', 'branch-b'],
-  maxGraphScrollTop: 2000,
 };
 
 describe('sourceControlMemento (#854)', () => {
@@ -90,12 +89,19 @@ describe('sourceControlMemento (#854)', () => {
     ).not.toThrow();
   });
 
-  it('clampa el scroll del grafo al máximo actual', () => {
-    const m = captureSourceControlMemento({ ...state, graphScrollTop: 9000 });
+  it('scroll del grafo negativo o no finito queda en 0', () => {
     expect(
-      resolveSourceControlMemento(m, { ...current, maxGraphScrollTop: 500 })
-        ?.graphScrollTop
-    ).toBe(500);
+      resolveSourceControlMemento(
+        captureSourceControlMemento({ ...state, graphScrollTop: -5 }),
+        current
+      )?.graphScrollTop
+    ).toBe(0);
+    expect(
+      resolveSourceControlMemento(
+        captureSourceControlMemento({ ...state, graphScrollTop: NaN }),
+        current
+      )?.graphScrollTop
+    ).toBe(0);
   });
 
   it('entradas de diffTabs malformadas se descartan sin romper', () => {

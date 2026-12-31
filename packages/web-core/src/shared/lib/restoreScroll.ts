@@ -25,9 +25,12 @@ export function restoreScroll(
   let raf = 0;
   const step = () => {
     const max = maxScroll(el);
-    const top = target.top === undefined ? undefined : clampScroll(target.top, max.top);
+    const top =
+      target.top === undefined ? undefined : clampScroll(target.top, max.top);
     const left =
-      target.left === undefined ? undefined : clampScroll(target.left, max.left);
+      target.left === undefined
+        ? undefined
+        : clampScroll(target.left, max.left);
     if (top !== undefined) el.scrollTop = top;
     if (left !== undefined) el.scrollLeft = left;
     const reached =

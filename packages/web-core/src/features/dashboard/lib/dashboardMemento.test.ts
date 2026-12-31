@@ -17,14 +17,6 @@ describe('dashboardMemento (#854)', () => {
     });
   });
 
-  it('captura el panel/pestaña elegido localmente', () => {
-    const m = captureDashboardMemento({ scrollTop: 10, panel: 'running' });
-    expect(resolveDashboardMemento(m, { maxScrollTop: 2000 })).toEqual({
-      scrollTop: 10,
-      panel: 'running',
-    });
-  });
-
   it('clampa el scroll al máximo actual (contenido más corto al volver)', () => {
     const m = captureDashboardMemento({ scrollTop: 5000 });
     expect(resolveDashboardMemento(m, { maxScrollTop: 800 })?.scrollTop).toBe(

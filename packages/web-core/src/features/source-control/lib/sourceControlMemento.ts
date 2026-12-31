@@ -1,7 +1,6 @@
 // #854 — estado de Source control que no vive en la URL: rama, pestaña,
 // commit, tabs de diff, ramas ocultas y scroll del grafo.
 import type { NavigationMemento } from '@/shared/hooks/useNavigationMemento';
-import { clampScroll } from '@/shared/lib/restoreScroll';
 
 export const SOURCE_CONTROL_MEMENTO_KEY = 'source-control';
 
@@ -42,7 +41,6 @@ export function resolveSourceControlMemento(
   current: {
     repoId: string | null;
     branchIds: string[];
-    maxGraphScrollTop: number;
     isDiffTabAvailable?: (tab: DiffTabMemento) => boolean;
   }
 ): ResolvedSourceControlMemento | null {
@@ -72,7 +70,8 @@ export function resolveSourceControlMemento(
   }
 
   const selectedId =
-    isString(memento.selectedId) && current.branchIds.includes(memento.selectedId)
+    isString(memento.selectedId) &&
+    current.branchIds.includes(memento.selectedId)
       ? memento.selectedId
       : null;
 
@@ -93,9 +92,11 @@ export function resolveSourceControlMemento(
     hiddenBranches: Array.isArray(memento.hiddenBranches)
       ? memento.hiddenBranches.filter(isString)
       : [],
+    // El grafo aún no está montado: el tope real lo aplica restoreScroll.
     graphScrollTop:
-      typeof memento.graphScrollTop === 'number'
-        ? clampScroll(memento.graphScrollTop, current.maxGraphScrollTop)
+      typeof memento.graphScrollTop === 'number' &&
+      Number.isFinite(memento.graphScrollTop)
+        ? Math.max(memento.graphScrollTop, 0)
         : 0,
   };
 }

@@ -15,8 +15,7 @@ import { useFleetBranches } from '../model/useFleetBranches';
 import { SourceControlSidebar } from './SourceControlSidebar';
 import { SourceControlAside } from './SourceControlAside';
 import { CommitDetailAside } from './CommitDetailAside';
-import { useNavigationMemento } from '@/shared/hooks/useNavigationMemento';
-import { restoreScroll } from '@/shared/lib/restoreScroll';
+import { usePendingMemento } from '@/shared/hooks/usePendingMemento';
 import {
   SOURCE_CONTROL_MEMENTO_KEY,
   captureSourceControlMemento,
@@ -121,17 +120,11 @@ export function SourceControlPage() {
     staleTime: 30_000,
   });
 
-  // #854 — al volver con la flecha de back se restaura rama, pestaña, commit,
+  // #854 â€” al volver con la flecha de back se restaura rama, pestaÃ±a, commit,
   // tabs de diff, ramas ocultas y scroll del grafo. Se aplica una sola vez,
-  // cuando la flota terminó de cargar (si falla, queda la selección vacía).
+  // cuando la flota terminÃ³ de cargar (si falla, queda la selecciÃ³n vacÃ­a).
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [pendingMemento, setPendingMemento] = useState<Record<
-    string,
-    unknown
-  > | null>(null);
-  const cancelScrollRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => cancelScrollRef.current?.(), []);
-  useNavigationMemento({
+  usePendingMemento({
     key: SOURCE_CONTROL_MEMENTO_KEY,
     capture: () =>
       captureSourceControlMemento({
@@ -144,33 +137,29 @@ export function SourceControlPage() {
         graphScrollTop:
           mainTab === 'graph' ? (scrollRef.current?.scrollTop ?? 0) : 0,
       }),
-    restore: setPendingMemento,
+    ready: !!selectedRepoId && !fleet.isLoading,
+    resolve: (m) =>
+      resolveSourceControlMemento(m, {
+        repoId: selectedRepoId,
+        branchIds: fleet.branches.map((b) => b.workspace.id),
+      }),
+    apply: (resolved, scrollTo) => {
+      setSelectedId(resolved.selectedId);
+      setMainTab(resolved.mainTab);
+      setSelectedCommit(resolved.selectedCommit);
+      setDiffTabs(resolved.diffTabs);
+      setHiddenBranches(new Set(resolved.hiddenBranches));
+      if (resolved.mainTab === 'graph' && resolved.graphScrollTop > 0) {
+        // El grafo se monta en el siguiente render; restoreScroll reintenta
+        // por frame (acotado) hasta que el contenido alcance la altura.
+        requestAnimationFrame(() => {
+          if (scrollRef.current) {
+            scrollTo(scrollRef.current, { top: resolved.graphScrollTop });
+          }
+        });
+      }
+    },
   });
-  useEffect(() => {
-    if (!pendingMemento || !selectedRepoId || fleet.isLoading) return;
-    setPendingMemento(null);
-    const resolved = resolveSourceControlMemento(pendingMemento, {
-      repoId: selectedRepoId,
-      branchIds: fleet.branches.map((b) => b.workspace.id),
-      maxGraphScrollTop: Number.MAX_SAFE_INTEGER,
-    });
-    if (!resolved) return;
-    setSelectedId(resolved.selectedId);
-    setMainTab(resolved.mainTab);
-    setSelectedCommit(resolved.selectedCommit);
-    setDiffTabs(resolved.diffTabs);
-    setHiddenBranches(new Set(resolved.hiddenBranches));
-    if (resolved.mainTab === 'graph' && resolved.graphScrollTop > 0) {
-      const target = resolved.graphScrollTop;
-      // El grafo se monta en el siguiente render; restoreScroll reintenta por frame (acotado).
-      requestAnimationFrame(() => {
-        const el = scrollRef.current;
-        if (el) {
-          cancelScrollRef.current = restoreScroll(el, { top: target });
-        }
-      });
-    }
-  }, [pendingMemento, selectedRepoId, fleet.isLoading, fleet.branches]);
 
   // The graph must not depend on having active workspaces: fall back to the
   // repo's default branch when the fleet is empty.
