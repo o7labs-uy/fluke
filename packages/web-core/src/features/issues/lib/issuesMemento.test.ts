@@ -158,3 +158,42 @@ describe('clampScrollTop', () => {
     expect(clampScrollTop(Number.NaN, 2000, 800)).toBe(0);
   });
 });
+
+describe('openedIssueId', () => {
+  it('se captura y sobrevive a parse', () => {
+    const captured = captureIssuesMemento({
+      selectedIssueIds: new Set<string>(),
+      anchorIssueId: null,
+      scrollTop: 0,
+      openedIssueId: 'x',
+    });
+    expect(captured.openedIssueId).toBe('x');
+    expect(parseIssuesMemento(captured)?.openedIssueId).toBe('x');
+  });
+
+  it('rechaza un openedIssueId que no es string', () => {
+    expect(
+      parseIssuesMemento({
+        selectedIssueIds: [],
+        scrollTop: 0,
+        openedIssueId: 5,
+      })
+    ).toBeNull();
+  });
+
+  it('llega a la vista si sigue en la lista y se descarta si no', () => {
+    const memento = captureIssuesMemento({
+      selectedIssueIds: new Set<string>(),
+      anchorIssueId: null,
+      scrollTop: 0,
+      openedIssueId: 'x',
+    });
+    const dims = { scrollHeight: 100, clientHeight: 100 };
+    expect(
+      resolveIssuesRestore(memento, { issueIds: ['x'], ...dims }).openedIssueId
+    ).toBe('x');
+    expect(
+      resolveIssuesRestore(memento, { issueIds: ['y'], ...dims }).openedIssueId
+    ).toBeNull();
+  });
+});

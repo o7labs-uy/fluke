@@ -8,6 +8,8 @@ export interface IssuesMemento {
   anchorIssueId: string | null;
   scrollTop: number;
   collapsedBands: string[];
+  /** Issue que se abrió al salir (página o drawer); queda marcado al volver. */
+  openedIssueId?: string;
 }
 
 export interface IssuesRestorePlan {
@@ -15,6 +17,7 @@ export interface IssuesRestorePlan {
   anchorIssueId: string | null;
   scrollTop: number;
   collapsedBands: Set<string>;
+  openedIssueId: string | null;
 }
 
 export function captureIssuesMemento(input: {
@@ -22,12 +25,14 @@ export function captureIssuesMemento(input: {
   anchorIssueId: string | null;
   scrollTop: number | null;
   collapsedBands?: readonly string[];
+  openedIssueId?: string | null;
 }): IssuesMemento {
   return {
     selectedIssueIds: [...input.selectedIssueIds],
     anchorIssueId: input.anchorIssueId,
     scrollTop: input.scrollTop ?? 0,
     collapsedBands: [...(input.collapsedBands ?? [])],
+    ...(input.openedIssueId ? { openedIssueId: input.openedIssueId } : {}),
   };
 }
 
@@ -49,11 +54,14 @@ export function parseIssuesMemento(raw: unknown): IssuesMemento | null {
   }
   const bands = r.collapsedBands;
   if (bands !== undefined && !isStringArray(bands)) return null;
+  const opened = r.openedIssueId;
+  if (opened !== undefined && typeof opened !== 'string') return null;
   return {
     selectedIssueIds: r.selectedIssueIds,
     anchorIssueId: anchor ?? null,
     scrollTop: r.scrollTop,
     collapsedBands: bands ?? [],
+    ...(opened ? { openedIssueId: opened } : {}),
   };
 }
 
@@ -91,5 +99,9 @@ export function resolveIssuesRestore(
       current.clientHeight
     ),
     collapsedBands: new Set(memento.collapsedBands),
+    openedIssueId:
+      memento.openedIssueId && present.has(memento.openedIssueId)
+        ? memento.openedIssueId
+        : null,
   };
 }

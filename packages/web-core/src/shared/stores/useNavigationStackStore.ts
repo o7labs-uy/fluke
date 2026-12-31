@@ -8,9 +8,8 @@
 // - Sin llamador (link directo, F5 sin pila, pop fallido) la flecha usa el
 //   padre de la sección (getParentDestination).
 // - Tope de 20 niveles; se persiste en sessionStorage (por pestaña).
-// Alcance de #852: ninguna pantalla registra aún useNavigationMemento; la
-// restauración de selección y scroll es de los issues de la ola 1 (acordado en
-// el issue). Hoy se restaura ruta + search.
+// Pantallas que registran useNavigationMemento: Issues (#853). Las demás
+// (ola 1) restauran por ahora solo ruta + search.
 // El historial del navegador (Atrás / Alt+Flecha) no alimenta esta pila.
 import { create } from 'zustand';
 import {
