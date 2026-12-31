@@ -21,14 +21,14 @@ import {
   isWaitingForUser,
   missionLabel,
   useFocusedMission,
-  useMissionList,
   useNewMission,
+  useRepoMissions,
 } from '../model/useMissions';
 import { MissionRing, useStatusLine } from './MissionRing';
 
 /**
- * Searchable list of the open missions: the ones waiting on the user, the
- * ones in progress, then Fluke's general conversation and "new mission".
+ * Searchable list of the selected repo's open missions: the ones waiting on
+ * the user, the ones in progress, then Fluke's general conversation and "new mission".
  * Archived missions stay on /fluke. Used by Ctrl/Cmd+K and by the panel's
  * header, where it drops inside the panel.
  */
@@ -44,7 +44,7 @@ export function MissionPicker({
   className?: string;
 }) {
   const { t } = useTranslation('common');
-  const { data: missions = [] } = useMissionList();
+  const { missions } = useRepoMissions();
   const { summary: focused } = useFocusedMission();
   const { repoId } = useNewMission();
   const statusLine = useStatusLine();

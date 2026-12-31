@@ -22,9 +22,12 @@ import {
   missionLabel,
   useDirectorUiContext,
   useFocusedMission,
+  useFollowMissionRepo,
   useMission,
   useMissionList,
   useNewMission,
+  useOpenMission,
+  useRepoMissions,
   useSyncUiContext,
 } from '../model/useMissions';
 import { BriefView } from './BriefView';
@@ -60,6 +63,7 @@ export function DirectorRoot() {
 function DirectorViews() {
   // Mounted once in the shell: Fluke's views follow the app's events.
   useFlukeEventsLive();
+  useFollowMissionRepo();
   const view = useDirectorStore((s) => s.view);
   const pinned = useDirectorStore((s) => s.pinned);
   const { context } = useDirectorUiContext();
@@ -241,17 +245,24 @@ const noticeKey = (m: MissionSummary) =>
  */
 function DirectorBubble() {
   const { t } = useTranslation('common');
-  const { data: missions = [] } = useMissionList();
+  // The counter is the selected repo's; the card covers every repo, so a
+  // mission waiting elsewhere is not missed.
+  const { data: allMissions = [] } = useMissionList();
+  const { missions } = useRepoMissions();
   const toggle = useDirectorStore((s) => s.toggle);
   const panelOpen = useDirectorStore((s) => s.view === 'panel');
-  const openMission = useDirectorStore((s) => s.openMission);
+  const openMission = useOpenMission();
   const setView = useDirectorStore((s) => s.setView);
   const dismissed = useDirectorStore((s) => s.dismissed);
   const dismiss = useDirectorStore((s) => s.dismiss);
   const appNavigation = useAppNavigation();
 
   const waiting = missions.filter(isWaitingForUser);
-  const notice = waiting.find((m) => !dismissed.includes(noticeKey(m)));
+  const notice = allMissions.find(
+    (m) => isWaitingForUser(m) && !dismissed.includes(noticeKey(m))
+  );
+  const elsewhere =
+    notice && !missions.some((m) => m.mission.id === notice.mission.id);
   const working = missions.some((m) => m.agent_running);
   const label = t(panelOpen ? 'director.minimize' : 'director.open');
 
@@ -261,6 +272,11 @@ function DirectorBubble() {
         <div className="flex w-[280px] flex-col gap-2 rounded-lg border border-md-outline-variant bg-primary p-3 shadow-overlay">
           <div className="flex items-start gap-2">
             <p className="flex-1 text-xs text-normal">
+              {elsewhere && (
+                <span className="block font-mono text-[10.5px] text-low">
+                  {notice.repo_name}
+                </span>
+              )}
               {notice.mission.status === 'brief_ready'
                 ? t('director.notice.briefReady', {
                     title: missionLabel(notice, ''),
@@ -281,7 +297,7 @@ function DirectorBubble() {
           <button
             type="button"
             onClick={() => {
-              openMission(notice.mission.id);
+              openMission(notice.mission);
               // The brief needs room: review it on Fluke's page.
               if (notice.mission.status === 'brief_ready') {
                 setView('bubble');
