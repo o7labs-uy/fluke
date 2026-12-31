@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearch, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
@@ -55,6 +55,19 @@ import type {
   IssueWorkerOption,
 } from './IssuesToolbar';
 import { IssueDetailDrawer } from './IssueDetailDrawer';
+import { useNavigationMemento } from '@/shared/hooks/useNavigationMemento';
+import { useIssueSelectionStore } from '@/shared/stores/useIssueSelectionStore';
+import { usePlanCollapseStore } from '@/features/issues/model/usePlanCollapseStore';
+import {
+  ISSUES_MEMENTO_KEY,
+  captureIssuesMemento,
+  parseIssuesMemento,
+  resolveIssuesRestore,
+  type IssuesMemento,
+} from '@/features/issues/lib/issuesMemento';
+
+// Tope de frames esperando que la lista termine de maquetarse al restaurar.
+const RESTORE_MAX_FRAMES = 30;
 
 // ---------------------------------------------------------------------------
 // URL params → filter state helpers
@@ -443,6 +456,114 @@ export function IssuesPage() {
     [issues, selectedIssueNumber]
   );
 
+  // #853: al volver con la flecha se reponen selección, bandas del Plan y
+  // scroll (lo que no vive en la URL). Solo en un pop; desde el rail no.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [pendingRestore, setPendingRestore] = useState<IssuesMemento | null>(
+    null
+  );
+  // Último issue abierto desde Issues (página o drawer): al volver queda marcado.
+  const openedIssueRef = useRef<string | null>(null);
+  const selectedIssueIdRef = useRef<string | null>(null);
+  selectedIssueIdRef.current = selectedIssue?.id ?? null;
+  const [restoredIssueId, setRestoredIssueId] = useState<string | null>(null);
+  useNavigationMemento({
+    key: ISSUES_MEMENTO_KEY,
+    capture: () => {
+      const selection = useIssueSelectionStore.getState();
+      return captureIssuesMemento({
+        selectedIssueIds: selection.selectedIssueIds,
+        anchorIssueId: selection.anchorIssueId,
+        scrollTop: scrollRef.current?.scrollTop ?? null,
+        collapsedBands: usePlanCollapseStore.getState().collapsed,
+        openedIssueId: openedIssueRef.current ?? selectedIssueIdRef.current,
+      });
+    },
+    restore: (raw) => {
+      openedIssueRef.current = null;
+      setPendingRestore(parseIssuesMemento(raw));
+    },
+  });
+  const issuesRef = useRef(issues);
+  issuesRef.current = issues;
+  useEffect(() => {
+    if (!pendingRestore) return;
+    if (isError) {
+      setPendingRestore(null);
+      return;
+    }
+    if (isLoading || !selectedRepoId) return;
+    const el = scrollRef.current;
+    let frame = 0;
+    let raf = 0;
+    let applied = false;
+    let lastHeight = -1;
+    // Si el usuario scrollea a mano mientras se espera el layout, se desiste.
+    const cancelByUser = () => {
+      cancelAnimationFrame(raf);
+      setPendingRestore(null);
+    };
+    const finish = () => {
+      el?.removeEventListener('wheel', cancelByUser);
+      el?.removeEventListener('touchmove', cancelByUser);
+      setPendingRestore(null);
+    };
+    el?.addEventListener('wheel', cancelByUser, { passive: true });
+    el?.addEventListener('touchmove', cancelByUser, { passive: true });
+    const step = () => {
+      const container = scrollRef.current;
+      if (container) {
+        const current = issuesRef.current;
+        const plan = resolveIssuesRestore(pendingRestore, {
+          issueIds: current.map((i) => i.id),
+          scrollHeight: container.scrollHeight,
+          clientHeight: container.clientHeight,
+        });
+        if (!applied) {
+          applied = true;
+          useIssueSelectionStore.setState({
+            selectedIssueIds: plan.selectedIssueIds,
+            anchorIssueId: plan.anchorIssueId,
+            cursorIssueId: plan.anchorIssueId,
+          });
+          usePlanCollapseStore.setState({
+            collapsed: [...plan.collapsedBands],
+          });
+          setRestoredIssueId(plan.openedIssueId);
+        }
+        container.scrollTop = plan.scrollTop;
+        const reached = Math.abs(container.scrollTop - plan.scrollTop) < 2;
+        // Destino alcanzado, o el contenido ya no cambia de alto (quedó acotado).
+        if (
+          reached &&
+          (plan.scrollTop === pendingRestore.scrollTop ||
+            container.scrollHeight === lastHeight)
+        ) {
+          const opened = current.find((i) => i.id === plan.openedIssueId);
+          if (opened) {
+            container
+              .querySelector(`[data-n="${opened.number}"]`)
+              ?.scrollIntoView({ block: 'nearest' });
+          }
+          finish();
+          return;
+        }
+        lastHeight = container.scrollHeight;
+      }
+      if (++frame >= RESTORE_MAX_FRAMES) {
+        finish();
+        return;
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(raf);
+      el?.removeEventListener('wheel', cancelByUser);
+      el?.removeEventListener('touchmove', cancelByUser);
+    };
+  }, [pendingRestore, isLoading, isError, selectedRepoId]);
+
   const selectedIssueLinkedTask = useMemo(
     () =>
       selectedIssue
@@ -542,6 +663,7 @@ export function IssuesPage() {
         ...context,
       });
       if (result === 'openIssue') {
+        openedIssueRef.current = issue.id;
         appNavigation.goToIssue(issue.number, selectedRepoId);
       } else if (result !== 'canceled') {
         setToast(
@@ -566,6 +688,7 @@ export function IssuesPage() {
           tab: result.open,
           phase: result.phase,
         });
+        openedIssueRef.current = issue.id;
         appNavigation.goToIssue(issue.number, selectedRepoId);
       } else if (result !== 'canceled') {
         setToast(t(`issues.plan.unstick.toast.${result}`, { n: issue.number }));
@@ -576,7 +699,10 @@ export function IssuesPage() {
 
   // In the Plan view a card opens the issue page; the list keeps the drawer.
   const handleOpenIssuePage = useCallback(
-    (issue: RepoIssue) => appNavigation.goToIssue(issue.number, selectedRepoId),
+    (issue: RepoIssue) => {
+      openedIssueRef.current = issue.id;
+      appNavigation.goToIssue(issue.number, selectedRepoId);
+    },
     [appNavigation, selectedRepoId]
   );
 
@@ -700,7 +826,7 @@ export function IssuesPage() {
         />
       )}
 
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto">
         {selectedRepoId && (
           <AnalystRequests
             key={selectedRepoId}
@@ -749,7 +875,7 @@ export function IssuesPage() {
             issues={planIssues}
             taskByIssueNumber={activeTaskByIssueNumber}
             workerNameById={workerNameById}
-            selectedIssueId={selectedIssue?.id}
+            selectedIssueId={selectedIssue?.id ?? restoredIssueId ?? undefined}
             onSelectIssue={handleOpenIssuePage}
             onDecide={handleDecide}
             onUnstick={handleUnstick}
@@ -775,7 +901,7 @@ export function IssuesPage() {
                   workerNameById={workerNameById}
                   branchByWorkspaceId={branchByWorkspaceId}
                   blockers={blockers}
-                  selectedIssueId={selectedIssue?.id}
+                  selectedIssueId={selectedIssue?.id ?? restoredIssueId ?? undefined}
                   onSelectIssue={handleSelectIssue}
                   onArchive={handleCloseIssue}
                 />

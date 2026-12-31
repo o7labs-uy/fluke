@@ -270,11 +270,23 @@ main (default VSCode), **no** debajo de sidebar/aside.
   workspace, Pilot report, Export, Source control, Kanban -> Dashboard;
   VS Code -> su workspace.
 - **Alcance de #852**: la pila restaura siempre ruta + search (filtros y
-  agrupamiento en la URL). Ninguna pantalla consume todavía
-  `useNavigationMemento`: capturar y restaurar selección y scroll (Issues,
-  Dashboard, Source control, Kanban) es de los issues de la ola 1, que solo
-  deben registrar el hook. Sin hook registrado el memento queda vacío y la
-  vuelta funciona igual, solo con la ruta.
+  agrupamiento en la URL). Capturar y restaurar selección y scroll es de cada
+  pantalla, que solo debe registrar `useNavigationMemento`. Sin hook
+  registrado el memento queda vacío y la vuelta funciona igual, solo con la
+  ruta.
+- **Issues (#853)**: registra el memento `issues` (lógica pura en
+  `features/issues/lib/issuesMemento.ts`). Captura el issue abierto al salir (página
+  o drawer; al volver queda marcado y a la vista, con descarte si ya no está en
+  la lista), los ids seleccionados y el
+  ancla (`useIssueSelectionStore`), el `scrollTop` de la lista/Plan y las
+  bandas colapsadas del Plan (`usePlanCollapseStore`, que además ya persiste en
+  localStorage: reponerlas es redundante pero inocuo). Se aplica solo en un
+  pop (no al volver por el rail), después de que carguen los datos y con un
+  tope de 30 frames esperando el layout; si la query falla o el contenedor no
+  aparece, desiste sin error; el reintento aplica los stores una sola vez y se
+  corta si el usuario scrollea. Los ids que ya no están en la lista se
+  descartan y el scroll se limita al alto del contenido. Dashboard, Source
+  control y Kanban siguen pendientes de su issue de la ola 1.
 
 ---
 
