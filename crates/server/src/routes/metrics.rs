@@ -25,9 +25,9 @@ use deployment::Deployment;
 use serde::Serialize;
 use services::services::worker_orchestrator;
 use ts_rs::TS;
-use utils::{response::ApiResponse, version::APP_VERSION};
+use utils::response::ApiResponse;
 
-use crate::{DeploymentImpl, error::ApiError};
+use crate::{APP_VERSION, DeploymentImpl, error::ApiError};
 
 const PLAN_UPGRADE_CTA_URL_ENV: &str = "PLAN_UPGRADE_CTA_URL";
 const PLAN_UPGRADE_CTA_LABEL_ENV: &str = "PLAN_UPGRADE_CTA_LABEL";

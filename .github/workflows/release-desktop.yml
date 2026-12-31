@@ -13,8 +13,9 @@
 # pre-release. It is rewritten only when the version is the highest desktop-v*
 # release, so patching an older line never becomes "Latest" nor the update.
 #
-# Versioning (RD6): manual — the version input is patched into tauri.conf.json
-# at CI time and becomes tag desktop-v<version>. No commit is created.
+# Versioning: release-on-merge.yml starts it on every merge to main; it can also
+# be run by hand. The version input is patched into tauri.conf.json and the root
+# package.json at CI time and becomes tag desktop-v<version>. No commit is created.
 
 name: Desktop Release (mdevel)
 
@@ -149,15 +150,17 @@ jobs:
       - name: Build frontend
         run: cd packages/local-web && npm run build
 
-      - name: Patch tauri.conf.json (version)
+      - name: Patch the version
         run: |
           node -e "
             const fs = require('fs');
-            const conf = JSON.parse(fs.readFileSync('crates/tauri-app/tauri.conf.json', 'utf8'));
-            conf.version = '${{ inputs.version }}';
-            fs.writeFileSync('crates/tauri-app/tauri.conf.json', JSON.stringify(conf, null, 2) + '\n');
+            for (const file of ['crates/tauri-app/tauri.conf.json', 'package.json']) {
+              const conf = JSON.parse(fs.readFileSync(file, 'utf8'));
+              conf.version = '${{ inputs.version }}';
+              fs.writeFileSync(file, JSON.stringify(conf, null, 2) + '\n');
+            }
           "
-          git diff --stat crates/tauri-app/tauri.conf.json
+          git diff --stat
 
       # Developer ID signing + notarization only when the secrets exist;
       # otherwise ad-hoc signing ("-") so the bundle signature stays valid.

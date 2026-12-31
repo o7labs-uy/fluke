@@ -1,0 +1,30 @@
+name: Version bump
+
+# Cada PR a main tiene que subir la versión del package.json raíz
+# (node scripts/bump-version.mjs). Los cambios que no llegan a la app quedan
+# afuera; la lista es la misma que en release-on-merge.yml.
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ['*.md', 'docs/**', 'design/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Version bump
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: La versión supera a la de main
+        run: node scripts/bump-version.mjs --check origin/main

@@ -153,7 +153,7 @@ async fn get_user_system_info(
     };
 
     let user_system_info = UserSystemInfo {
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: crate::APP_VERSION.to_string(),
         config,
         machine_id: deployment.user_id().to_string(),
         login_status,

@@ -1,0 +1,49 @@
+name: Release on merge
+
+# Al mergear a main: crea el tag vX.Y.Z con la versión del package.json y
+# dispara los instaladores (release-desktop.yml), que publican el release y
+# avisan del update a las apps instaladas. Si se mergean varios PRs seguidos,
+# los releases en espera se saltean y sale solo el último, que los incluye.
+#
+# Para mergear sin publicar: [skip ci] en el mensaje del merge.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['*.md', 'docs/**', 'design/**']
+
+permissions:
+  contents: write # tag
+  actions: write # disparar release-desktop.yml
+
+jobs:
+  tag:
+    name: Tag y disparo de instaladores
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Crear el tag
+        id: tag
+        run: |
+          # Otro merge simultáneo puede ganar el número: se reintenta con el
+          # siguiente.
+          for _ in 1 2 3 4 5; do
+            git fetch --quiet --tags origin
+            V=$(node scripts/bump-version.mjs --release)
+            git tag "v$V"
+            if git push origin "refs/tags/v$V"; then
+              echo "version=$V" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git tag -d "v$V"
+          done
+          echo "::error::No se pudo crear el tag"
+          exit 1
+      - name: Disparar los instaladores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.tag.outputs.version }}
+        run: gh workflow run release-desktop.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$V"

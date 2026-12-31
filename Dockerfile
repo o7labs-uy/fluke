@@ -63,7 +63,7 @@ RUN apt-get update \
 COPY rust-toolchain.toml ./
 RUN cargo --version >/dev/null
 
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock package.json ./
 
 COPY crates/ crates/
 COPY assets/ assets/
