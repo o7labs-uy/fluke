@@ -25,7 +25,7 @@ export function usePendingMemento<R>(options: {
   ) => void;
 }): void {
   const [pending, setPending] = useState<NavigationMemento | null>(null);
-  const cancelRef = useRef<(() => void) | null>(null);
+  const cancelsRef = useRef<Set<() => void>>(new Set());
   const resolveRef = useRef(options.resolve);
   const applyRef = useRef(options.apply);
   resolveRef.current = options.resolve;
@@ -39,13 +39,18 @@ export function usePendingMemento<R>(options: {
 
   const scrollTo = useCallback(
     (el: HTMLElement, target: { top?: number; left?: number }) => {
-      cancelRef.current?.();
-      cancelRef.current = restoreScroll(el, target);
+      cancelsRef.current.add(restoreScroll(el, target));
     },
     []
   );
 
-  useEffect(() => () => cancelRef.current?.(), []);
+  useEffect(() => {
+    const cancels = cancelsRef.current;
+    return () => {
+      cancels.forEach((cancel) => cancel());
+      cancels.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (!pending || !options.ready) return;

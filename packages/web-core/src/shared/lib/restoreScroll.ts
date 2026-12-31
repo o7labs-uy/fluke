@@ -5,6 +5,11 @@ export function clampScroll(value: number, max: number): number {
   return Math.min(Math.max(value, 0), Math.max(max, 0));
 }
 
+/** Valor de scroll válido: finito y >= 0 (sin recortar al máximo). */
+export function sanitizeScroll(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 export function maxScroll(el: HTMLElement): { top: number; left: number } {
   return {
     top: Math.max(el.scrollHeight - el.clientHeight, 0),
@@ -19,7 +24,7 @@ export function maxScroll(el: HTMLElement): { top: number; left: number } {
 export function restoreScroll(
   el: HTMLElement,
   target: { top?: number; left?: number },
-  maxFrames = 30
+  maxFrames = 120
 ): () => void {
   let frame = 0;
   let raf = 0;

@@ -11,7 +11,6 @@ import { useDashboardData } from '@/features/dashboard/model/useDashboardData';
 import { DEFAULT_HOURS_PER_TASK } from '@/features/dashboard/model/valueDefaults';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { usePendingMemento } from '@/shared/hooks/usePendingMemento';
-import { maxScroll } from '@/shared/lib/restoreScroll';
 import {
   DASHBOARD_MEMENTO_KEY,
   captureDashboardMemento,
@@ -69,10 +68,7 @@ export function DashboardPage() {
     capture: () =>
       captureDashboardMemento({ scrollTop: scrollRef.current?.scrollTop ?? 0 }),
     ready: loaded,
-    resolve: (m) =>
-      resolveDashboardMemento(m, {
-        maxScrollTop: scrollRef.current ? maxScroll(scrollRef.current).top : 0,
-      }),
+    resolve: resolveDashboardMemento,
     apply: (resolved, scrollTo) => {
       if (scrollRef.current) {
         scrollTo(scrollRef.current, { top: resolved.scrollTop });

@@ -150,13 +150,11 @@ export function SourceControlPage() {
       setDiffTabs(resolved.diffTabs);
       setHiddenBranches(new Set(resolved.hiddenBranches));
       if (resolved.mainTab === 'graph' && resolved.graphScrollTop > 0) {
-        // El grafo se monta en el siguiente render; restoreScroll reintenta
-        // por frame (acotado) hasta que el contenido alcance la altura.
-        requestAnimationFrame(() => {
-          if (scrollRef.current) {
-            scrollTo(scrollRef.current, { top: resolved.graphScrollTop });
-          }
-        });
+        // restoreScroll reintenta por frame (acotado) hasta que el grafo
+        // cargue y el contenido alcance la altura.
+        if (scrollRef.current) {
+          scrollTo(scrollRef.current, { top: resolved.graphScrollTop });
+        }
       }
     },
   });

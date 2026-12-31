@@ -21,7 +21,6 @@ import {
 import { usePlanLimits } from '@/shared/hooks/usePlanLimits';
 import { useRepoIssues, useSyncRepoIssues } from '@/features/issues';
 import { usePendingMemento } from '@/shared/hooks/usePendingMemento';
-import { maxScroll } from '@/shared/lib/restoreScroll';
 import {
   SPRINT_MEMENTO_KEY,
   captureSprintMemento,
@@ -212,31 +211,42 @@ function uniqueLabels(issues: RepoIssue[]): IssueLabel[] {
 
 // #854 — el tablero se monta recién cuando los datos terminan de cargar, así que
 // el scroll se restaura con un ref callback (una sola vez por pop).
+const COLUMN_SELECTOR = '[data-sprint-column]';
+
+function columnElements(board: HTMLElement): Map<string, HTMLElement> {
+  const map = new Map<string, HTMLElement>();
+  board.querySelectorAll<HTMLElement>(COLUMN_SELECTOR).forEach((el) => {
+    const key = el.dataset.sprintColumn;
+    if (key) map.set(key, el);
+  });
+  return map;
+}
+
 function useSprintScrollMemento() {
   const [board, setBoard] = useState<HTMLDivElement | null>(null);
   usePendingMemento({
     key: SPRINT_MEMENTO_KEY,
-    capture: () =>
-      captureSprintMemento({
-        scrollTop: board?.scrollTop ?? 0,
-        scrollLeft: board?.scrollLeft ?? 0,
-      }),
-    ready: board !== null,
-    resolve: (m) => {
-      if (!board) return null;
-      const max = maxScroll(board);
-      return resolveSprintMemento(m, {
-        maxScrollTop: max.top,
-        maxScrollLeft: max.left,
-      });
-    },
-    apply: (resolved, scrollTo) => {
+    capture: () => {
+      const columns: Record<string, number> = {};
       if (board) {
-        scrollTo(board, {
-          top: resolved.scrollTop,
-          left: resolved.scrollLeft,
+        columnElements(board).forEach((el, key) => {
+          columns[key] = el.scrollTop;
         });
       }
+      return captureSprintMemento({
+        scrollLeft: board?.scrollLeft ?? 0,
+        columns,
+      });
+    },
+    ready: board !== null,
+    resolve: resolveSprintMemento,
+    apply: (resolved, scrollTo) => {
+      if (!board) return;
+      scrollTo(board, { left: resolved.scrollLeft });
+      columnElements(board).forEach((el, key) => {
+        const top = resolved.columns[key];
+        if (top !== undefined && top > 0) scrollTo(el, { top });
+      });
     },
   });
   return setBoard;
@@ -1153,6 +1163,7 @@ export function SprintPage() {
               className="flex flex-row gap-4 h-full min-h-0 p-4 overflow-x-auto bg-primary"
             >
               <SprintColumn
+                columnKey="backlog"
                 title={t('sprint.columns.backlog')}
                 count={filteredBacklogIssues.length}
                 className="min-w-[280px]"
@@ -1188,6 +1199,7 @@ export function SprintPage() {
               </SprintColumn>
 
               <SprintColumn
+                columnKey="queued"
                 title={t('sprint.columns.queued')}
                 count={queuedGroups.reduce((sum, g) => sum + g.tasks.length, 0)}
                 className="min-w-[280px]"
@@ -1218,6 +1230,7 @@ export function SprintPage() {
               </SprintColumn>
 
               <SprintColumn
+                columnKey="inProgress"
                 title={t('sprint.columns.inProgress')}
                 count={inProgressTasks.length}
                 className="min-w-[280px]"
@@ -1242,6 +1255,7 @@ export function SprintPage() {
               </SprintColumn>
 
               <SprintColumn
+                columnKey="inReview"
                 title={t('sprint.columns.inReview')}
                 count={inReviewTasks.length}
                 className="min-w-[280px]"
@@ -1281,6 +1295,7 @@ export function SprintPage() {
               </SprintColumn>
 
               <SprintColumn
+                columnKey="failed"
                 title={t('sprint.columns.failed')}
                 count={failedGroups.reduce((sum, g) => sum + g.tasks.length, 0)}
                 className="min-w-[280px]"
@@ -1315,6 +1330,7 @@ export function SprintPage() {
               </SprintColumn>
 
               <SprintColumn
+                columnKey="done"
                 title={t('sprint.columns.done')}
                 count={doneTasks.length}
                 className="min-w-[280px]"

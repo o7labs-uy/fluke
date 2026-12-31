@@ -5,49 +5,49 @@ import {
   resolveSprintMemento,
 } from './sprintMemento';
 
-const bounds = { maxScrollTop: 1000, maxScrollLeft: 600 };
-
 describe('sprintMemento (#854)', () => {
   it('usa la key estable "sprint"', () => {
     expect(SPRINT_MEMENTO_KEY).toBe('sprint');
   });
 
-  it('captura y resuelve el scroll horizontal y vertical del tablero', () => {
-    const m = captureSprintMemento({ scrollTop: 250, scrollLeft: 120 });
-    expect(resolveSprintMemento(m, bounds)).toEqual({
-      scrollTop: 250,
+  it('captura y resuelve el scroll horizontal y el de cada columna', () => {
+    const m = captureSprintMemento({
       scrollLeft: 120,
+      columns: { backlog: 250, inProgress: 40 },
+    });
+    expect(resolveSprintMemento(m)).toEqual({
+      scrollLeft: 120,
+      columns: { backlog: 250, inProgress: 40 },
     });
   });
 
   it('no guarda los filtros: ya viven en la URL', () => {
-    const m = captureSprintMemento({ scrollTop: 1, scrollLeft: 2 });
-    expect(Object.keys(m).sort()).toEqual(['scrollLeft', 'scrollTop']);
+    const m = captureSprintMemento({ scrollLeft: 2, columns: {} });
+    expect(Object.keys(m).sort()).toEqual(['columns', 'scrollLeft']);
   });
 
-  it('clampa cada eje a su máximo actual', () => {
+  it('no recorta contra el tamaño actual (el contenido puede crecer)', () => {
     expect(
-      resolveSprintMemento({ scrollTop: 9999, scrollLeft: 9999 }, bounds)
-    ).toEqual({ scrollTop: 1000, scrollLeft: 600 });
+      resolveSprintMemento({ scrollLeft: 9999, columns: { done: 9999 } })
+    ).toEqual({ scrollLeft: 9999, columns: { done: 9999 } });
   });
 
-  it('clampa negativos y no finitos a 0', () => {
+  it('negativos y no finitos quedan en 0', () => {
     expect(
-      resolveSprintMemento({ scrollTop: -5, scrollLeft: Infinity }, bounds)
-    ).toEqual({ scrollTop: 0, scrollLeft: 0 });
+      resolveSprintMemento({ scrollLeft: -5, columns: { done: Infinity } })
+    ).toEqual({ scrollLeft: 0, columns: { done: 0 } });
   });
 
   it('memento vacío o inválido no restaura nada', () => {
-    expect(resolveSprintMemento({}, bounds)).toBeNull();
+    expect(resolveSprintMemento({})).toBeNull();
     expect(
-      resolveSprintMemento({ scrollTop: 'x', scrollLeft: null }, bounds)
+      resolveSprintMemento({ scrollLeft: 'x', columns: [1, 2] })
     ).toBeNull();
   });
 
-  it('un eje faltante se toma como 0 si el otro es válido', () => {
-    expect(resolveSprintMemento({ scrollTop: 40 }, bounds)).toEqual({
-      scrollTop: 40,
-      scrollLeft: 0,
-    });
+  it('entradas de columna no numéricas se descartan', () => {
+    expect(
+      resolveSprintMemento({ columns: { backlog: 30, queued: 'x' } })
+    ).toEqual({ scrollLeft: 0, columns: { backlog: 30 } });
   });
 });
