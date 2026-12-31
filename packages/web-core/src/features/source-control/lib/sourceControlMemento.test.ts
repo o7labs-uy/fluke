@@ -85,9 +85,9 @@ describe('sourceControlMemento (#854)', () => {
 
   it('memento vacío o de forma inválida se ignora', () => {
     expect(resolveSourceControlMemento({}, current)).toBeNull();
-    expect(
+    expect(() =>
       resolveSourceControlMemento({ repoId: 'repo-1', diffTabs: 'x' }, current)
-    ).not.toThrow;
+    ).not.toThrow();
   });
 
   it('clampa el scroll del grafo al máximo actual', () => {
