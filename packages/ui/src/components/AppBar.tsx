@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
-import { cn } from "../lib/cn";
-import { Tooltip } from "./Tooltip";
-import { MaterialIcon } from "./MaterialIcon";
-import { useTranslation } from "react-i18next";
+import type { ReactNode } from 'react';
+import { cn } from '../lib/cn';
+import { Tooltip } from './Tooltip';
+import { MaterialIcon } from './MaterialIcon';
+import { useTranslation } from 'react-i18next';
 import {
   Boxes,
   FileCode,
@@ -15,11 +15,11 @@ import {
   Users,
   Workflow,
   type LucideIcon,
-} from "lucide-react";
+} from 'lucide-react';
 
 function getHostInitials(name: string): string {
   const trimmed = name.trim();
-  if (!trimmed) return "??";
+  if (!trimmed) return '??';
   const words = trimmed.split(/\s+/);
   if (words.length >= 2) {
     return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
@@ -74,7 +74,7 @@ interface AppBarProps {
   onOpenSettings?: () => void;
 }
 
-export type AppBarHostStatus = "online" | "offline" | "unpaired";
+export type AppBarHostStatus = 'online' | 'offline' | 'unpaired';
 
 export interface AppBarHost {
   id: string;
@@ -83,30 +83,30 @@ export interface AppBarHost {
 }
 
 function getHostStatusLabel(status: AppBarHostStatus): string {
-  if (status === "online") return "Online";
-  if (status === "offline") return "Offline";
-  return "Unpaired";
+  if (status === 'online') return 'Online';
+  if (status === 'offline') return 'Offline';
+  return 'Unpaired';
 }
 
 function getHostStatusIndicatorClass(status: AppBarHostStatus): string {
-  if (status === "online") return "bg-success";
-  if (status === "offline") return "bg-md-outline";
-  return "bg-white border-warning";
+  if (status === 'online') return 'bg-success';
+  if (status === 'offline') return 'bg-md-outline';
+  return 'bg-white border-warning';
 }
 
 // SHELL-SPEC R5: the rail is icons-only — 40px items, tooltip on the right.
 const appBarItemBase =
-  "relative flex items-center justify-center w-10 h-10 rounded-sm text-sm font-normal transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-brand";
+  'relative flex items-center justify-center w-10 h-10 rounded-sm text-sm font-normal transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-brand';
 
 type AppBarSection = {
-  key: "local" | "remote" | "export";
+  key: 'local' | 'remote' | 'export';
   items: AppBarSectionItem[];
 };
 
 type AppBarSectionItem =
   | {
       key: string;
-      kind: "icon-button";
+      kind: 'icon-button';
       label: string;
       /** Legacy icon set — prefer lucideIcon (SHELL-SPEC R32) */
       materialIcon?: string;
@@ -119,7 +119,7 @@ type AppBarSectionItem =
     }
   | {
       key: string;
-      kind: "host-button";
+      kind: 'host-button';
       host: AppBarHost;
       isActive: boolean;
       onClick?: () => void;
@@ -134,26 +134,26 @@ function getStandardAppBarButtonClassName({
 }) {
   return cn(
     appBarItemBase,
-    "cursor-pointer",
+    'cursor-pointer',
     isActive
-      ? "relative text-md-on-surface before:absolute before:-left-1 before:top-1.5 before:bottom-1.5 before:w-[2px] before:bg-brand-on-surface"
+      ? 'relative text-md-on-surface before:absolute before:-left-1 before:top-1.5 before:bottom-1.5 before:w-[2px] before:bg-brand-on-surface'
       : // VSCode: inactive rail icons are a mid-dark gray, not faint
-        "text-md-on-surface-variant hover:text-md-on-surface",
-    className,
+        'text-md-on-surface-variant hover:text-md-on-surface',
+    className
   );
 }
 
 function getHostButtonClassName(host: AppBarHost, isActive: boolean) {
-  const isOffline = host.status === "offline";
+  const isOffline = host.status === 'offline';
   return cn(
     appBarItemBase,
     isOffline
-      ? "text-md-outline opacity-50 cursor-not-allowed"
+      ? 'text-md-outline opacity-50 cursor-not-allowed'
       : isActive
-        ? "relative bg-md-surface-container-high text-md-on-surface cursor-pointer before:absolute before:-left-1 before:top-1.5 before:bottom-1.5 before:w-[2px] before:bg-brand-on-surface"
-        : host.status === "unpaired"
-          ? "text-warning cursor-pointer hover:bg-warning/10"
-          : "text-md-outline cursor-pointer hover:text-md-on-surface",
+        ? 'relative bg-md-surface-container-high text-md-on-surface cursor-pointer before:absolute before:-left-1 before:top-1.5 before:bottom-1.5 before:w-[2px] before:bg-brand-on-surface'
+        : host.status === 'unpaired'
+          ? 'text-warning cursor-pointer hover:bg-warning/10'
+          : 'text-md-outline cursor-pointer hover:text-md-on-surface'
   );
 }
 
@@ -201,7 +201,7 @@ export function AppBar({
   onUpdateClick,
   onOpenSettings,
 }: AppBarProps) {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation('common');
   const sections: AppBarSection[] = [];
 
   if (
@@ -215,9 +215,9 @@ export function AppBar({
     const localItems: AppBarSectionItem[] = [];
     if (showDashboardButton && onDashboardClick) {
       localItems.push({
-        key: "local-dashboard",
-        kind: "icon-button",
-        label: t("appBar.dashboard"),
+        key: 'local-dashboard',
+        kind: 'icon-button',
+        label: t('appBar.dashboard'),
         lucideIcon: LayoutGrid,
         isActive: isDashboardActive,
         onClick: onDashboardClick,
@@ -227,9 +227,9 @@ export function AppBar({
     // dashboard, which opens the rail (Dani, 03-oct).
     if (showFlukeButton && onFlukeClick) {
       localItems.push({
-        key: "local-fluke",
-        kind: "icon-button",
-        label: t("director.name"),
+        key: 'local-fluke',
+        kind: 'icon-button',
+        label: t('director.name'),
         lucideIcon: Brain,
         isActive: isFlukeActive,
         onClick: onFlukeClick,
@@ -237,9 +237,9 @@ export function AppBar({
     }
     if (showEditorButton && onEditorClick) {
       localItems.push({
-        key: "local-editor",
-        kind: "icon-button",
-        label: t("appBar.editor", { defaultValue: "Editor" }),
+        key: 'local-editor',
+        kind: 'icon-button',
+        label: t('appBar.editor', { defaultValue: 'Editor' }),
         lucideIcon: FileCode,
         isActive: isEditorActive,
         onClick: onEditorClick,
@@ -247,9 +247,9 @@ export function AppBar({
     }
     if (showSprintButton && onSprintClick) {
       localItems.push({
-        key: "local-sprint",
-        kind: "icon-button",
-        label: t("appBar.sprint"),
+        key: 'local-sprint',
+        kind: 'icon-button',
+        label: t('appBar.sprint'),
         lucideIcon: Kanban,
         isActive: isSprintActive,
         onClick: onSprintClick,
@@ -257,9 +257,9 @@ export function AppBar({
     }
     if (showIssuesButton && onIssuesClick) {
       localItems.push({
-        key: "local-issues",
-        kind: "icon-button",
-        label: t("appBar.issues"),
+        key: 'local-issues',
+        kind: 'icon-button',
+        label: t('appBar.issues'),
         lucideIcon: ListChecks,
         isActive: isIssuesActive,
         onClick: onIssuesClick,
@@ -267,9 +267,9 @@ export function AppBar({
     }
     if (showWorkspacesButton) {
       localItems.push({
-        key: "local-workspaces",
-        kind: "icon-button",
-        label: t("appBar.workspaces"),
+        key: 'local-workspaces',
+        kind: 'icon-button',
+        label: t('appBar.workspaces'),
         // Distinct from Dashboard's LayoutGrid — both were near-identical
         // rectangle grids (decisión Dani 29-jul).
         lucideIcon: Boxes,
@@ -280,43 +280,43 @@ export function AppBar({
     }
     if (showCiPipelinesButton && onCiPipelinesClick) {
       localItems.push({
-        key: "local-ci-pipelines",
-        kind: "icon-button",
-        label: t("appBar.ciPipelines", { defaultValue: "CI Pipelines" }),
+        key: 'local-ci-pipelines',
+        kind: 'icon-button',
+        label: t('appBar.ciPipelines', { defaultValue: 'CI Pipelines' }),
         lucideIcon: Workflow,
         isActive: isCiPipelinesActive,
         onClick: onCiPipelinesClick,
       });
     }
     if (localItems.length > 0) {
-      sections.push({ key: "local", items: localItems });
+      sections.push({ key: 'local', items: localItems });
     }
   }
 
   if (hosts.length > 0 || onPairHostClick) {
     sections.push({
-      key: "remote",
+      key: 'remote',
       items: [
         ...hosts.map((host) => ({
           key: `host-${host.id}`,
-          kind: "host-button" as const,
+          kind: 'host-button' as const,
           host,
           isActive: host.id === activeHostId,
           onClick: () => {
-            if (host.status === "offline") return;
+            if (host.status === 'offline') return;
             onHostClick?.(host.id, host.status);
           },
         })),
         ...(onPairHostClick
           ? [
               {
-                key: "pair-remote-device",
-                kind: "icon-button" as const,
-                label: "Pair a remote device",
-                materialIcon: "link",
+                key: 'pair-remote-device',
+                kind: 'icon-button' as const,
+                label: 'Pair a remote device',
+                materialIcon: 'link',
                 onClick: onPairHostClick,
                 className:
-                  "text-md-outline hover:text-md-on-surface hover:bg-md-surface-container",
+                  'text-md-outline hover:text-md-on-surface hover:bg-md-surface-container',
               },
             ]
           : []),
@@ -330,13 +330,13 @@ export function AppBar({
 
   if (isSignedIn && onExportClick) {
     sections.push({
-      key: "export",
+      key: 'export',
       items: [
         {
-          key: "export-data",
-          kind: "icon-button",
-          label: "Export data",
-          materialIcon: "download",
+          key: 'export-data',
+          kind: 'icon-button',
+          label: 'Export data',
+          materialIcon: 'download',
           isActive: isExportActive,
           onClick: onExportClick,
         },
@@ -346,7 +346,7 @@ export function AppBar({
 
   function renderSectionItem(item: AppBarSectionItem): ReactNode {
     switch (item.kind) {
-      case "icon-button":
+      case 'icon-button':
         return (
           <Tooltip content={item.label} side="right">
             <button
@@ -366,7 +366,7 @@ export function AppBar({
                 <item.lucideIcon size={22} strokeWidth={1.5} />
               ) : (
                 <MaterialIcon
-                  name={item.materialIcon ?? ""}
+                  name={item.materialIcon ?? ''}
                   fill={item.isActive ? 1 : 0}
                   size="base"
                 />
@@ -374,8 +374,8 @@ export function AppBar({
               {(item.badgeCount ?? 0) > 0 && (
                 <span
                   className={cn(
-                    "absolute right-1 top-1 flex h-[14px] min-w-[14px] items-center justify-center",
-                    "rounded-full bg-error px-[3px] text-[9px] font-semibold leading-none text-white",
+                    'absolute right-1 top-1 flex h-[14px] min-w-[14px] items-center justify-center',
+                    'rounded-full bg-error px-[3px] text-[9px] font-semibold leading-none text-white'
                   )}
                   aria-label={`${item.badgeCount}`}
                 >
@@ -386,8 +386,8 @@ export function AppBar({
           </Tooltip>
         );
 
-      case "host-button": {
-        const isOffline = item.host.status === "offline";
+      case 'host-button': {
+        const isOffline = item.host.status === 'offline';
         return (
           <Tooltip
             content={`${item.host.name} · ${getHostStatusLabel(item.host.status)}`}
@@ -396,9 +396,9 @@ export function AppBar({
             <div className="relative">
               <span
                 className={cn(
-                  "absolute z-10 -top-1 -right-1",
-                  "w-3.5 h-3.5 rounded-full border border-md-surface-container-low",
-                  getHostStatusIndicatorClass(item.host.status),
+                  'absolute z-10 -top-1 -right-1',
+                  'w-3.5 h-3.5 rounded-full border border-md-surface-container-low',
+                  getHostStatusIndicatorClass(item.host.status)
                 )}
                 aria-hidden="true"
               />
@@ -423,8 +423,8 @@ export function AppBar({
       onMouseEnter={onHoverStart}
       onMouseLeave={onHoverEnd}
       className={cn(
-        "flex flex-col items-center h-full min-h-0 overflow-y-auto py-2 px-1 gap-3",
-        "bg-md-surface-container-low border-r border-md-outline-variant",
+        'flex flex-col items-center h-full min-h-0 overflow-y-auto py-2 px-1 gap-3',
+        'bg-md-surface-container-low border-r border-md-outline-variant'
       )}
     >
       {sections.map((section, sectionIndex) => (
@@ -445,10 +445,10 @@ export function AppBar({
               type="button"
               onClick={onUpdateClick}
               className={cn(
-                "flex items-center justify-center py-1 rounded-sm w-10",
-                "text-label uppercase tracking-wider",
-                "bg-brand text-on-brand hover:bg-brand-hover",
-                "transition-all duration-150 cursor-pointer",
+                'flex items-center justify-center py-1 rounded-sm w-10',
+                'text-label uppercase tracking-wider',
+                'bg-brand text-on-brand hover:bg-brand-hover',
+                'transition-all duration-150 cursor-pointer'
               )}
             >
               Update
@@ -463,7 +463,7 @@ export function AppBar({
         )}
         {showSearchButton && onSearchClick && (
           <Tooltip
-            content={t("appBar.search", { defaultValue: "Search" })}
+            content={t('appBar.search', { defaultValue: 'Search' })}
             side="right"
           >
             <button
@@ -472,7 +472,7 @@ export function AppBar({
               className={getStandardAppBarButtonClassName({
                 isActive: isSearchActive,
               })}
-              aria-label={t("appBar.search", { defaultValue: "Search" })}
+              aria-label={t('appBar.search', { defaultValue: 'Search' })}
             >
               <Search size={22} strokeWidth={1.5} />
             </button>
@@ -481,26 +481,26 @@ export function AppBar({
         {/* Workers is rarely used, so it lives at the foot of the rail next
             to Settings instead of the daily navigation group (#764). */}
         {showWorkersButton && onWorkersClick && (
-          <Tooltip content={t("appBar.workers")} side="right">
+          <Tooltip content={t('appBar.workers')} side="right">
             <button
               type="button"
               onClick={onWorkersClick}
               className={getStandardAppBarButtonClassName({
                 isActive: isWorkersActive,
               })}
-              aria-label={t("appBar.workers")}
+              aria-label={t('appBar.workers')}
             >
               <Users size={22} strokeWidth={1.5} />
             </button>
           </Tooltip>
         )}
         {onOpenSettings && (
-          <Tooltip content={t("appBar.settings")} side="right">
+          <Tooltip content={t('appBar.settings')} side="right">
             <button
               type="button"
               onClick={onOpenSettings}
               className={getStandardAppBarButtonClassName({})}
-              aria-label={t("appBar.settings")}
+              aria-label={t('appBar.settings')}
             >
               <SettingsIcon size={22} strokeWidth={1.5} />
             </button>
