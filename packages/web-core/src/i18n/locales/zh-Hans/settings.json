@@ -259,6 +259,19 @@
           }
         }
       },
+      "team": {
+        "title": "团队",
+        "description": "Fluke 和 Analyst 如何选择配置档案、代理和模型。",
+        "priority": {
+          "label": "团队优先级",
+          "helper": "Fluke 在提出团队阵容(配置档案、代理和模型)时的优化目标,以及 Analyst 为每个 issue 选择实现者时的倾向。未经你的确认,Fluke 绝不会创建配置档案或更改代理、模型。",
+          "options": {
+            "costs": "优先成本",
+            "quality": "优先质量",
+            "balanced": "均衡"
+          }
+        }
+      },
       "notifications": {
         "title": "通知",
         "description": "控制何时以及如何接收通知。",

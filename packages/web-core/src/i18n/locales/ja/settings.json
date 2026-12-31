@@ -259,6 +259,19 @@
           }
         }
       },
+      "team": {
+        "title": "チーム",
+        "description": "FlukeとAnalystがプロファイル、エージェント、モデルを選ぶ方法。",
+        "priority": {
+          "label": "チームの優先事項",
+          "helper": "Flukeがチーム構成(プロファイル、エージェント、モデル)を提案するときの最適化対象と、Analystが各issueの実装担当を選ぶときに重視する点。Flukeは、あなたの確認なしにプロファイルを作成したり、エージェントやモデルを変更したりすることはありません。",
+          "options": {
+            "costs": "コスト優先",
+            "quality": "品質優先",
+            "balanced": "バランス"
+          }
+        }
+      },
       "notifications": {
         "title": "通知",
         "description": "通知を受け取るタイミングと方法を制御します。",

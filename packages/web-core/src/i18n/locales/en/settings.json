@@ -266,6 +266,19 @@
           }
         }
       },
+      "team": {
+        "title": "Team",
+        "description": "How Fluke and the Analyst choose profiles, agents and models.",
+        "priority": {
+          "label": "Team priority",
+          "helper": "What Fluke optimizes when it proposes the crew (profile, agent and model) and what the Analyst favors when it picks who implements each issue. Fluke never creates a profile or changes an agent or model without your confirmation.",
+          "options": {
+            "costs": "Prioritize costs",
+            "quality": "Prioritize quality",
+            "balanced": "Balanced"
+          }
+        }
+      },
       "notifications": {
         "title": "Notifications",
         "description": "Control when and how you receive notifications.",

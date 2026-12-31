@@ -67,6 +67,11 @@ type ConfigWithMerge = Config & {
   pr_delete_branch_after_merge?: boolean;
 };
 
+// Same for the team priority (#882): remove once `TeamPriority` and the field
+// are in `shared/types.ts`.
+type TeamPriority = 'costs' | 'quality' | 'balanced';
+type ConfigWithTeam = Config & { team_priority?: TeamPriority };
+
 export function GeneralSettingsSection() {
   const { t } = useTranslation(['settings', 'common']);
   const { setDirty: setContextDirty } = useSettingsDirty();
@@ -346,6 +351,21 @@ export function GeneralSettingsSection() {
     },
   ];
   const mergeDraft = draft as ConfigWithMerge | null;
+  const teamDraft = draft as ConfigWithTeam | null;
+  const teamPriorityOptions: { value: TeamPriority; label: string }[] = [
+    {
+      value: 'costs',
+      label: t('settings.general.team.priority.options.costs'),
+    },
+    {
+      value: 'quality',
+      label: t('settings.general.team.priority.options.quality'),
+    },
+    {
+      value: 'balanced',
+      label: t('settings.general.team.priority.options.balanced'),
+    },
+  ];
 
   const themeOptions = Object.values(ThemeMode).map((theme) => ({
     value: theme,
@@ -761,6 +781,27 @@ export function GeneralSettingsSection() {
               setConcurrencyLimitError(null);
               updateDraft({ agent_concurrency_limit: Number(trimmed) });
             }}
+          />
+        </SettingsField>
+      </SettingsCard>
+
+      {/* Team */}
+      <SettingsCard
+        title={t('settings.general.team.title')}
+        description={t('settings.general.team.description')}
+      >
+        <SettingsField
+          label={t('settings.general.team.priority.label')}
+          description={t('settings.general.team.priority.helper')}
+        >
+          <SettingsSelect
+            value={teamDraft?.team_priority ?? 'balanced'}
+            options={teamPriorityOptions}
+            onChange={(value: TeamPriority) =>
+              updateDraft({
+                team_priority: value,
+              } as Partial<ConfigWithTeam>)
+            }
           />
         </SettingsField>
       </SettingsCard>

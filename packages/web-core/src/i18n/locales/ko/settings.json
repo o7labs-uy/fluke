@@ -259,6 +259,19 @@
           }
         }
       },
+      "team": {
+        "title": "팀",
+        "description": "Fluke와 Analyst가 프로필, 에이전트, 모델을 선택하는 방식.",
+        "priority": {
+          "label": "팀 우선순위",
+          "helper": "Fluke가 팀 구성(프로필, 에이전트, 모델)을 제안할 때 무엇을 최적화하는지, 그리고 Analyst가 각 이슈를 구현할 프로필을 고를 때 무엇을 우선하는지를 정합니다. Fluke는 사용자의 확인 없이 프로필을 만들거나 에이전트 또는 모델을 바꾸지 않습니다.",
+          "options": {
+            "costs": "비용 우선",
+            "quality": "품질 우선",
+            "balanced": "균형"
+          }
+        }
+      },
       "notifications": {
         "title": "알림",
         "description": "알림을 받는 시기와 방법을 제어하세요.",
