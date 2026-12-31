@@ -10,6 +10,8 @@ use db::models::worker::{
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
+use crate::services::config::{Config, TeamPriority};
+
 /// Tareas terminadas por perfil que entran en sus números. Por cantidad y no
 /// por fecha: después de un mes sin usar la app los números siguen sirviendo.
 const STATS_TASKS: i64 = 50;
@@ -53,12 +55,39 @@ async fn stats(pool: &SqlitePool, worker_id: Uuid) -> Result<Stats, sqlx::Error>
     })
 }
 
+/// Qué optimiza el equipo según la prioridad de Settings. Lo leen Fluke (en
+/// `[TEAM]`) y el Analyst (al resolver `"implementer": "auto"`).
+pub fn priority_guidance(priority: TeamPriority) -> &'static str {
+    match priority {
+        TeamPriority::Costs => {
+            "costs: prefer the cheaper models (haiku, sonnet) and use a stronger one only where \
+             the cheap one keeps failing or being sent back"
+        }
+        TeamPriority::Quality => {
+            "quality: prefer the strongest models (opus, fable) for the work that matters, \
+             whatever they cost"
+        }
+        TeamPriority::Balanced => {
+            "balanced: a mix, the simple and well-defined work on a cheap model and the hard or \
+             cross-cutting work on a strong one"
+        }
+    }
+}
+
+/// Agente del perfil; sin agente propio, el global por defecto de Settings.
+fn agent_name(w: &Worker, config: &Config) -> String {
+    match w.executor {
+        Some(agent) => agent.to_string(),
+        None => format!("{} (default agent)", config.executor_profile.executor),
+    }
+}
+
 fn model_name(w: &Worker) -> &str {
     w.model.as_deref().unwrap_or("default model")
 }
 
 /// `[TEAM]` de un turno: huecos primero, después un renglón por perfil.
-pub async fn team_block(pool: &SqlitePool) -> Result<String, sqlx::Error> {
+pub async fn team_block(pool: &SqlitePool, config: &Config) -> Result<String, sqlx::Error> {
     let workers: Vec<Worker> = Worker::list_all(pool)
         .await?
         .into_iter()
@@ -99,7 +128,13 @@ pub async fn team_block(pool: &SqlitePool) -> Result<String, sqlx::Error> {
         let s = stats(pool, w.id).await?;
         let flow = Worker::flow(pool, w.id).await?;
         let is_default = default_dev.is_some_and(|d| d.id == w.id);
-        let mut line = format!("- {} ({}, {})", w.name, w.role, model_name(w));
+        let mut line = format!(
+            "- {} ({}, {}, {})",
+            w.name,
+            w.role,
+            agent_name(w, config),
+            model_name(w)
+        );
         if is_default {
             line.push_str(", implements by default");
             default_stats = s.clone();
@@ -124,9 +159,10 @@ pub async fn team_block(pool: &SqlitePool) -> Result<String, sqlx::Error> {
         && cost >= COSTLY_AVG_USD
     {
         gaps.push(format!(
-            "{} ({}) does every development issue at ~${cost:.2} each: a cheaper profile could \
-             take the simple ones",
+            "{} ({}, {}) does every development issue at ~${cost:.2} each: a cheaper profile \
+             could take the simple ones",
             dev.name,
+            agent_name(dev, config),
             model_name(dev)
         ));
     }
@@ -137,7 +173,8 @@ pub async fn team_block(pool: &SqlitePool) -> Result<String, sqlx::Error> {
         format!("Gaps:\n- {}", gaps.join("\n- "))
     };
     Ok(format!(
-        "\n\n[TEAM]\n{gaps}\nProfiles:\n{}",
+        "\n\n[TEAM]\nTeam priority (Settings): {}.\n{gaps}\nProfiles (role, agent, model):\n{}",
+        priority_guidance(config.team_priority),
         if lines.is_empty() {
             "(none)".to_string()
         } else {
@@ -188,12 +225,12 @@ mod tests {
     #[tokio::test]
     async fn a_new_install_lists_the_roles_that_stop_the_work() {
         let pool = pool().await;
-        let block = team_block(&pool).await.unwrap();
+        let block = team_block(&pool, &Config::default()).await.unwrap();
         for role in ["analyst", "developer", "reviewer", "designer"] {
             assert!(block.contains(&format!("no active {role}")), "{block}");
         }
         add(&pool, "Rev", "reviewer", "opus").await;
-        let block = team_block(&pool).await.unwrap();
+        let block = team_block(&pool, &Config::default()).await.unwrap();
         assert!(!block.contains("no active reviewer"), "{block}");
         assert!(
             block.contains("the reviewer has no GitHub token"),
@@ -218,10 +255,10 @@ mod tests {
             .await
             .unwrap();
         }
-        let block = team_block(&pool).await.unwrap();
+        let block = team_block(&pool, &Config::default()).await.unwrap();
         assert!(block.contains("a cheaper profile"), "{block}");
         assert!(
-            block.contains("Fullstack (developer, sonnet), implements by default: last 10 tasks, 0 failed, ~$10.00 each"),
+            block.contains("Fullstack (developer, CLAUDE_CODE (default agent), sonnet), implements by default: last 10 tasks, 0 failed, ~$10.00 each"),
             "{block}"
         );
 
@@ -235,8 +272,70 @@ mod tests {
         )
         .await
         .unwrap();
-        let block = team_block(&pool).await.unwrap();
+        let block = team_block(&pool, &Config::default()).await.unwrap();
         assert!(!block.contains("a cheaper profile"), "{block}");
-        assert!(block.contains("Frontend Jr (developer, haiku)"), "{block}");
+        assert!(block.contains("Frontend Jr (developer, CLAUDE_CODE (default agent), haiku)"), "{block}");
+    }
+
+    #[tokio::test]
+    async fn each_profile_shows_its_agent_or_the_default_and_the_priority_is_included() {
+        let pool = pool().await;
+        let own = add(&pool, "Codex Dev", "developer", "gpt-5").await;
+        sqlx::query("UPDATE workers SET executor = 'CODEX' WHERE id = ?")
+            .bind(own.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        add(&pool, "Plain", "analyst", "opus").await;
+
+        let block = team_block(&pool, &Config::default()).await.unwrap();
+        assert!(block.contains("Codex Dev (developer, CODEX, gpt-5)"), "{block}");
+        assert!(
+            block.contains("Plain (analyst, CLAUDE_CODE (default agent), opus)"),
+            "{block}"
+        );
+        assert!(block.contains("Team priority (Settings): balanced"), "{block}");
+
+        for (priority, word) in [
+            (TeamPriority::Costs, "costs: prefer the cheaper"),
+            (TeamPriority::Quality, "quality: prefer the strongest"),
+        ] {
+            let config = Config {
+                team_priority: priority,
+                ..Config::default()
+            };
+            let block = team_block(&pool, &config).await.unwrap();
+            assert!(block.contains(word), "{block}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_profile_without_model_shows_the_default_model() {
+        let pool = pool().await;
+        let w = add(&pool, "NoModel", "developer", "x").await;
+        sqlx::query("UPDATE workers SET model = NULL WHERE id = ?")
+            .bind(w.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let block = team_block(&pool, &Config::default()).await.unwrap();
+        assert!(
+            block.contains("NoModel (developer, CLAUDE_CODE (default agent), default model)"),
+            "{block}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_profile_created_by_fluke_is_a_plain_profile_that_stays_in_the_team() {
+        // Fluke creates profiles through POST /api/workers: the same row as the
+        // UI, tied to no mission or issue, so it is listed again on any later
+        // turn (and after a restart, since it lives in the DB).
+        let pool = pool().await;
+        add(&pool, "Frontend Jr", "developer", "haiku").await;
+        let first = team_block(&pool, &Config::default()).await.unwrap();
+        let later = team_block(&pool, &Config::default()).await.unwrap();
+        assert!(first.contains("Frontend Jr"), "{first}");
+        assert_eq!(first, later);
+        assert!(Worker::list_all(&pool).await.unwrap().iter().any(|w| w.name == "Frontend Jr"));
     }
 }

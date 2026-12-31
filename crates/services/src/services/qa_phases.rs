@@ -394,8 +394,12 @@ pub async fn flow_catalog(pool: &SqlitePool) -> Result<String, sqlx::Error> {
                 None => "solo si el user lo pide".to_string(),
             }
         };
+        let agent = w
+            .executor
+            .map_or_else(|| "agente por defecto".to_string(), |a| a.to_string());
+        let model = w.model.as_deref().unwrap_or("modelo por defecto");
         lines.push(format!(
-            "- {} (slug \"{slug}\", {place}, campo \"{field}\"): {when}",
+            "- {} (slug \"{slug}\", {place}, campo \"{field}\", {agent}, {model}): {when}",
             w.name
         ));
     }
