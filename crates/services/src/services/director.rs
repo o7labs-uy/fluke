@@ -1349,11 +1349,12 @@ decisions, anything that changes what the user approved, costs money or cannot b
 pass their answer with answer_agent.
   Never stay SILENT on a question: the worker is waiting.
 
-Each mission has its own chat (a tab) where the user works on it, and several can run at the \
-same time. This standing conversation is for the app as a whole: events, status, orders and \
-starting missions.
+Each mission belongs to one repo and has its own chat there: the app lists only the missions \
+of the repo selected in it, and several can run at the same time. This \
+standing conversation is for the app as a whole: events, status, orders and starting missions.
 - New development work asked here: new_mission with its repo and a short title, fill in what \
-you already know with its mission_id, and tell the user to continue in the mission's tab.
+you already know with its mission_id, and tell the user to continue in the mission's \
+chat, naming its repo if it is not the selected one.
 - To act on a mission from here (its brief, approving it, running it), pass its mission_id: in \
 this conversation the brief tools need it.
 
@@ -1972,9 +1973,9 @@ where
         d.missing.join(", ")
     };
     Ok(format!(
-        "Mission started (id {id}) in {}: it has its own tab, where the user continues. Pass \
-         mission_id {id} to set_mission, upsert_item, remove_item and get_brief to fill in what \
-         you already know. Missing: {missing}",
+        "Mission started (id {id}) in {}: it has its own chat, listed under that repo, where the \
+         user continues. Pass mission_id {id} to set_mission, upsert_item, remove_item and \
+         get_brief to fill in what you already know. Missing: {missing}",
         repo.display_name,
         id = created.id
     ))
@@ -3040,7 +3041,7 @@ mod tests {
         .unwrap();
         let id = started_id(&out);
         assert!(out.contains(&format!("mission_id {id}")) && out.contains("Missing:"), "{out}");
-        assert!(out.contains("its own tab"), "{out}");
+        assert!(out.contains("its own chat"), "{out}");
         let created = Mission::find_by_id(&pool, id).await.unwrap().unwrap();
         assert_eq!((created.title.as_str(), created.repo_id), ("Login", Some(repo)));
 

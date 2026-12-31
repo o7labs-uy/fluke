@@ -35,6 +35,7 @@ import {
   useMissionList,
   useMissionWorkspace,
   useNewMission,
+  useRepoMissions,
   useSendToDirector,
 } from '../model/useMissions';
 import { DirectorChat } from './DirectorChat';
@@ -49,7 +50,8 @@ import { ProposalMessage } from './MissionProgress';
  * Fluke without tabs (design/mockups/fluke-v2/fluke-jarvis): one focused
  * mission at a time, switched from the panel's title or with Ctrl/Cmd+K.
  * `floating` and `pinned` share the panel (header, strip, conversation);
- * `page` is the /fluke route, which lists every mission, archived included.
+ * `page` is the /fluke route, which lists all the repo's missions, archived
+ * included.
  */
 export type FlukeMode = 'floating' | 'pinned' | 'page';
 
@@ -315,7 +317,7 @@ export function FlukePanel({ mode }: { mode: 'floating' | 'pinned' }) {
  */
 function MissionStrip({ focusedId }: { focusedId: string | null }) {
   const { t } = useTranslation('common');
-  const { data: missions = [] } = useMissionList();
+  const { missions } = useRepoMissions();
   const picker = useDirectorStore((s) => s.picker);
   const setPicker = useDirectorStore((s) => s.setPicker);
   const open = missions.filter((m) => !isArchived(m));
@@ -502,9 +504,9 @@ function NewMissionButton() {
 }
 
 /**
- * Missions of the /fluke page, in the shell sidebar: the ones waiting on the
- * user, the ones in progress, Fluke's general conversation, and the archived
- * ones (only here) in a collapsed section.
+ * The selected repo's missions, in the shell sidebar of /fluke: the ones
+ * waiting on the user, the ones in progress, Fluke's general conversation, and
+ * the archived ones (only here) in a collapsed section.
  */
 export function FlukeMissionsSidebar({
   selectedId,
@@ -512,7 +514,7 @@ export function FlukeMissionsSidebar({
   selectedId: string | null;
 }) {
   const { t } = useTranslation('common');
-  const { data: missions = [], isLoading } = useMissionList();
+  const { missions, isLoading } = useRepoMissions();
   const open = missions.filter((m) => !m.is_guard && !isArchived(m));
   const waiting = open.filter(isWaitingForUser);
   const active = open.filter((m) => !isWaitingForUser(m));

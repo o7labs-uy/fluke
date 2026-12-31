@@ -1,4 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import { sendWithPending } from '@/features/workspace-chat/model/store/usePendingMessagesStore';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -11,8 +17,10 @@ import {
 import { missionsApi, repoApi, sessionsApi } from '@/shared/lib/api';
 import { setUiContext } from '@/shared/lib/uiContext';
 import { useRepos } from '@/shared/hooks/useRepos';
+import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { useCurrentAppDestination } from '@/shared/hooks/useCurrentAppDestination';
 import { useSelectedRepoStore } from '@/shared/stores/useSelectedRepoStore';
+import { missionsOfRepo } from '../lib/repoMissions';
 import { useDirectorStore } from './useDirectorStore';
 
 export const missionKeys = {
@@ -29,6 +37,77 @@ export function useMissionList() {
     queryKey: missionKeys.list(),
     queryFn: () => missionsApi.list(),
   });
+}
+
+/** The repo selected in the app, else the first one. */
+function useActiveRepo() {
+  const { repos } = useRepos();
+  const selectedRepoId = useSelectedRepoStore((s) => s.selectedRepoId);
+  return repos.find((r) => r.id === selectedRepoId) ?? repos[0];
+}
+
+/** Missions of the selected repo, plus Fluke's general conversation. */
+export function useRepoMissions() {
+  const { data, isLoading } = useMissionList();
+  const repoId = useActiveRepo()?.id;
+  const missions = useMemo(
+    () => missionsOfRepo(data ?? [], repoId),
+    [data, repoId]
+  );
+  return { missions, isLoading };
+}
+
+/** Selects a repo in the app; Sprint and Issues also carry it in the URL. */
+function useSelectRepo() {
+  const activeRepoId = useActiveRepo()?.id;
+  const setSelectedRepoId = useSelectedRepoStore((s) => s.setSelectedRepoId);
+  const kind = useCurrentAppDestination()?.kind;
+  const appNavigation = useAppNavigation();
+  return useCallback(
+    (repoId: string) => {
+      if (repoId === activeRepoId) return;
+      setSelectedRepoId(repoId);
+      if (kind === 'sprint') appNavigation.goToSprint(repoId);
+      else if (kind === 'issues') appNavigation.goToIssues(repoId);
+    },
+    [activeRepoId, setSelectedRepoId, kind, appNavigation]
+  );
+}
+
+/** Opens a mission of any repo, switching the app to its repo first. */
+export function useOpenMission() {
+  const openMission = useDirectorStore((s) => s.openMission);
+  const selectRepo = useSelectRepo();
+  return useCallback(
+    (mission: MissionDetail['mission']) => {
+      if (mission.repo_id) selectRepo(mission.repo_id);
+      openMission(mission.id);
+    },
+    [openMission, selectRepo]
+  );
+}
+
+/**
+ * The focused mission moved to another repo (from its brief, or Fluke did
+ * it): the app follows, or the conversation would vanish from the screen.
+ */
+export function useFollowMissionRepo() {
+  const focusId = useDirectorStore((s) => s.focusId);
+  const { data: missions } = useMissionList();
+  const activeRepoId = useActiveRepo()?.id;
+  const selectRepo = useSelectRepo();
+  const focused = missions?.find((m) => m.mission.id === focusId)?.mission;
+  const last = useRef(focused);
+  useLayoutEffect(() => {
+    const prev = last.current;
+    last.current = focused;
+    if (!focused?.repo_id || prev?.id !== focused.id) return;
+    if (prev.repo_id === focused.repo_id) return;
+    // Only if it was on screen: it had no repo, or the selected one.
+    if (!prev.repo_id || prev.repo_id === activeRepoId) {
+      selectRepo(focused.repo_id);
+    }
+  }, [focused, activeRepoId, selectRepo]);
 }
 
 export function useMission(id: string | null) {
@@ -58,12 +137,12 @@ function useStoreDetail() {
 
 export function useCreateMission() {
   const store = useStoreDetail();
-  const openMission = useDirectorStore((s) => s.openMission);
+  const openMission = useOpenMission();
   return useMutation({
     mutationFn: (repoId: string) => missionsApi.create(repoId),
     onSuccess: (detail) => {
       store(detail);
-      openMission(detail.mission.id);
+      openMission(detail.mission);
     },
   });
 }
@@ -193,7 +272,7 @@ export function useSendToDirector(mission: MissionDetail['mission'] | null) {
  */
 export function useTalkToFluke() {
   const createMission = useCreateMission();
-  const openMission = useDirectorStore((s) => s.openMission);
+  const openMission = useOpenMission();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({
@@ -211,7 +290,7 @@ export function useTalkToFluke() {
           m.mission.repo_id === repoId &&
           m.issue_numbers.some((n) => issueNumbers.includes(n))
       )?.mission;
-      if (own) openMission(own.id);
+      if (own) openMission(own);
       const sessionId =
         own?.session_id ??
         (await createMission.mutateAsync(repoId)).mission.session_id;
@@ -247,24 +326,23 @@ export function missionLabel(m: MissionSummary, fallback: string): string {
 
 /** Repo a new mission starts in: the selected one, else the first. */
 export function useNewMission() {
-  const { repos } = useRepos();
-  const selectedRepoId = useSelectedRepoStore((s) => s.selectedRepoId);
-  const repoId = repos.find((r) => r.id === selectedRepoId)?.id ?? repos[0]?.id;
+  const repoId = useActiveRepo()?.id;
   return { repoId, create: useCreateMission() };
 }
 
 /**
- * The mission Fluke's views show: the focused one, else Fluke's general
- * conversation (the guard), else the first mission still open.
+ * The mission Fluke's views show, within the selected repo: the focused one,
+ * else Fluke's general conversation (the guard), else the first still open.
+ * The focus is kept, so coming back to its repo shows it again.
  */
 export function useFocusedMission() {
   const focusId = useDirectorStore((s) => s.focusId);
-  const { data: missions = [], isLoading } = useMissionList();
+  const { missions, isLoading } = useRepoMissions();
   const summary =
     missions.find((m) => m.mission.id === focusId) ??
     missions.find((m) => m.is_guard) ??
     missions.find((m) => !isArchived(m));
-  return { summary, missions, isLoading };
+  return { summary, isLoading };
 }
 
 const SECTION_KEYS: Record<string, string> = {
@@ -287,9 +365,7 @@ const SECTION_KEYS: Record<string, string> = {
 export function useDirectorUiContext(): { label: string; context: string } {
   const { t } = useTranslation('common');
   const destination = useCurrentAppDestination();
-  const { repos } = useRepos();
-  const selectedRepoId = useSelectedRepoStore((s) => s.selectedRepoId);
-  const repo = repos.find((r) => r.id === selectedRepoId) ?? repos[0];
+  const repo = useActiveRepo();
   return useMemo(() => {
     const kind = destination?.kind ?? '';
     const section = SECTION_KEYS[kind]
